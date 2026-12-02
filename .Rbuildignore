@@ -13,3 +13,9 @@
 ^\.positai$
 ^\.claude$
 ^.StatsVault$
+^AGENTS\.md$
+^CLAUDE\.md$
+^\.agents$
+^\.codex$
+^src$
+^\.git$

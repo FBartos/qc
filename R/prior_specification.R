@@ -66,6 +66,14 @@ prior_DCSI <- function() {
 #' selected likelihood.
 #'
 #' @return A prior specification object.
+#' @examples
+#' data("pistonrings", package = "qc")
+#' diameter <- subset(pistonrings, trial)[["diameter"]]
+#' fit <- bpc(
+#'   diameter, LSL = 73.98, target = 74.00, USL = 74.02,
+#'   prior = prior_jeffreys()
+#' )
+#' coef(fit)
 #' @export
 prior_jeffreys <- function() {
   structure(list(name = "Jeffreys"), class = c("PriorJeffreys", "PriorSpecification"))
@@ -147,6 +155,14 @@ prior_independent <- function(mu, sigma, nu, ...) {
 #' @param alpha0 Prior shape for \eqn{\sigma^2}.
 #' @param beta0 Prior rate for \eqn{\sigma^2}.
 #' @return A \code{PriorConjugate} object.
+#' @examples
+#' data("pistonrings", package = "qc")
+#' diameter <- subset(pistonrings, trial)[["diameter"]]
+#' fit <- bpc(
+#'   diameter, LSL = 73.98, target = 74.00, USL = 74.02,
+#'   prior = prior_conjugate(mu0 = 74, k0 = 2, alpha0 = 3, beta0 = 8.5e-5)
+#' )
+#' summary(fit, LSL = 73.975, target = 74.00, USL = 74.025)
 #' @export
 prior_conjugate <- function(mu0 = 0, k0 = 0, alpha0 = -0.5, beta0 = 0) {
   create_prior_conjugate(mu0 = mu0, k0 = k0, alpha0 = alpha0, beta0 = beta0)

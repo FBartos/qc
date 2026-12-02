@@ -18,7 +18,7 @@ Control}, 2nd edition. New York: John Wiley & Sons, pp. 206-213. Data were
 imported from the \pkg{qcc} package's \code{pistonrings} dataset.
 }
 \usage{
-pistonrings
+data(pistonrings)
 }
 \description{
 Inside diameter measurements for piston rings produced by a forging process.

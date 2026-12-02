@@ -97,22 +97,6 @@ fit <- bpc(diameter, LSL = 73.98, target = 74.00, USL = 74.02)
 coef(fit)
 summary(fit)
 
-# Switch to the parameter-wise Jeffreys prior.
-fit_jeffreys <- bpc(
-  diameter,
-  LSL = 73.98, target = 74.00, USL = 74.02,
-  prior = "Jeffreys"
-)
-coef(fit_jeffreys)
-
-# Use a custom conjugate normal-likelihood prior with integration.
-fit_conjugate <- bpc(
-  diameter,
-  LSL = 73.98, target = 74.00, USL = 74.02,
-  prior = prior_conjugate(mu0 = 74, k0 = 2, alpha0 = 3, beta0 = 8.5e-5)
-)
-summary(fit_conjugate, LSL = 73.975, target = 74.00, USL = 74.025)
-
 \dontrun{
 data("pistonrings", package = "qc")
 diameter <- subset(pistonrings, trial)[["diameter"]]

@@ -22,3 +22,12 @@ A \code{PriorConjugate} object.
 \description{
 Conjugate normal likelihood prior
 }
+\examples{
+data("pistonrings", package = "qc")
+diameter <- subset(pistonrings, trial)[["diameter"]]
+fit <- bpc(
+  diameter, LSL = 73.98, target = 74.00, USL = 74.02,
+  prior = prior_conjugate(mu0 = 74, k0 = 2, alpha0 = 3, beta0 = 8.5e-5)
+)
+summary(fit, LSL = 73.975, target = 74.00, USL = 74.025)
+}

@@ -13,3 +13,12 @@ A prior specification object.
 Requests the default parameter-wise Jeffreys prior specification for the
 selected likelihood.
 }
+\examples{
+data("pistonrings", package = "qc")
+diameter <- subset(pistonrings, trial)[["diameter"]]
+fit <- bpc(
+  diameter, LSL = 73.98, target = 74.00, USL = 74.02,
+  prior = prior_jeffreys()
+)
+coef(fit)
+}

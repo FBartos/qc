@@ -1,6 +1,6 @@
 Package: qc
 Title: Frequentist and Bayesian Tools for Quality Control
-Version: 0.0.0.9000
+Version: 0.1.0
 Authors@R: c(
     person("Don", "van den Bergh",    role = c("aut", "cre"),
       email = "d.vandenbergh@uva.nl",   comment = c(ORCID = "0000-0002-9838-7308")),
@@ -19,6 +19,7 @@ Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.3
 Biarch: true
+NeedsCompilation: yes
 Depends:
     R (>= 3.5.0)
 Imports:

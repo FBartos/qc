@@ -4,6 +4,7 @@
 #' The data contain 25 phase-I trial samples and 15 phase-II monitoring samples,
 #' with 5 measurements per sample.
 #'
+#' @usage data(pistonrings)
 #' @format A data frame with 200 rows and 3 variables:
 #' \describe{
 #'   \item{diameter}{inside diameter measurement}
