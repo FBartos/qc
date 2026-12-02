@@ -227,6 +227,13 @@ make_solver.PriorGeneric <- function(data, LSL, USL, prior, metric = "Cpk",
   Z <- cached_state$Z
   int_2d <- cached_state$int_2d
 
+  if (metric == "PPM") {
+    return(.ppm_survival(function(c) {
+      constraint <- .ppm_constraint(c, LSL, USL)
+      int_2d(constraint$sigma_max, constraint$bounds) / Z
+    }))
+  }
+
   # Return closure
   function(c) {
     if (!.metric_can_be_negative(metric) && c <= 0) return(1.0)

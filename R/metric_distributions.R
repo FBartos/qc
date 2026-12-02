@@ -1,7 +1,7 @@
 # Internal adapter layer for backend-neutral capability-metric distributions.
 
 .qc_metric_names <- function() {
-  c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm")
+  c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm", "PPM")
 }
 
 .new_qc_metric_context <- function(prior = NULL,
@@ -190,14 +190,24 @@
   .as_qc_metric_distributions(obj, what = what)
 }
 
-.density_frame_from_samples <- function(samples) {
+.density_frame_from_samples <- function(samples, metric = NULL) {
   samples <- samples[is.finite(samples)]
 
   if (length(samples) < 2L) {
     stop("Cannot estimate a density: need at least two finite sample values.")
   }
 
-  density_estimate <- stats::density(samples)
+  if (identical(metric, "PPM")) {
+    bw <- stats::bw.nrd0(samples)
+    reflected <- c(samples, -samples, 2e6 - samples)
+    density_estimate <- stats::density(reflected, bw = bw,
+      from = max(0, min(samples) - 3 * bw), to = min(1e6, max(samples) + 3 * bw))
+    y <- density_estimate$y
+    area <- sum(diff(density_estimate$x) * (head(y, -1L) + tail(y, -1L)) / 2)
+    density_estimate$y <- y / area
+  } else {
+    density_estimate <- stats::density(samples)
+  }
   tibble::tibble(
     x = density_estimate$x,
     density = density_estimate$y
@@ -219,7 +229,7 @@
   }
 
   if (is.list(entry) && !is.null(entry$samples)) {
-    return(.density_frame_from_samples(entry$samples))
+    return(.density_frame_from_samples(entry$samples, entry$metric))
   }
 
   stop("This integration metric distribution does not expose density data.")
@@ -227,7 +237,7 @@
 
 .qc_metric_distribution_density_data <- function(dist, levels = dist$metric) {
   df <- if (!is.null(dist$samples)) {
-    .density_frame_from_samples(dist$samples)
+    .density_frame_from_samples(dist$samples, dist$metric)
   } else {
     .density_frame_from_entry(dist$entry)
   }
@@ -309,7 +319,7 @@
     "median" = stats::median(dist$samples),
     "mode" = {
       if (is.null(density_frame)) {
-        density_frame <- .density_frame_from_samples(dist$samples)
+        density_frame <- .density_frame_from_samples(dist$samples, dist$metric)
       }
       density_frame$x[which.max(density_frame$density)]
     },

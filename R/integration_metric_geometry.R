@@ -334,7 +334,7 @@ get_metric_constraints <- function(metric, c, LSL, USL, target,
 #' @param LSL Lower specification limit
 #' @param USL Upper specification limit
 #' @param target Target value (required for Cpm)
-#' @param metric One of "Cp", "Cpk", "Cpu", "Cpl", "Cpm", "Cpc"
+#' @param metric One of "Cp", "Cpk", "Cpu", "Cpl", "Cpm", "Cpc", "PPM"
 #' @param sigma_level Number of process standard deviations used to define the
 #'   capability metric scale.
 #' @return Metric value(s) (same length as mu/sigma)
@@ -356,6 +356,7 @@ compute_metric_value <- function(mu, sigma, LSL, USL, target, metric,
   if (is.null(target)) target <- mid
 
   switch(metric,
+    "PPM" = .ppm_normal(mu, sigma, LSL, USL),
     "Cp"  = tol / ((2 * sigma_level) * sigma),
     "Cpu" = (USL - mu) / (sigma_level * sigma),
     "Cpl" = (mu - LSL) / (sigma_level * sigma),

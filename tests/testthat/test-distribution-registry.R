@@ -13,7 +13,7 @@ metric_registry_stats <- function(mean = 1, median = mean, sd = 0.1) {
 testthat::test_that("metric distribution helpers validate requested metrics and coercion inputs", {
   testthat::expect_equal(
     qc:::.qc_metric_names(),
-    c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm")
+    c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm", "PPM")
   )
   testthat::expect_equal(qc:::.qc_match_metrics(c("Cpk", "Cp")), c("Cpk", "Cp"))
 

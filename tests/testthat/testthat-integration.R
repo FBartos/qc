@@ -13,7 +13,7 @@ testthat::test_that("integration method returns valid bpc object", {
   expect_true(!is.null(fit$coefficients))
 
   # Check all metrics are present and positive
-  expected_metrics <- c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm")
+  expected_metrics <- c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm", "PPM")
   expect_equal(names(fit$coefficients), expected_metrics)
   expect_true(all(fit$coefficients > 0))
   expect_true(all(is.finite(fit$coefficients)))

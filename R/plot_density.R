@@ -6,7 +6,7 @@
 #' with MCMC or integration method.
 #'
 #' @param obj An object of class `bpc`, `bpc_summary`, `pc`, `pc_summary`, `capability_metrics`, or `qc_integration_result`
-#' @param what Character vector of metrics to extract (default: all six metrics)
+#' @param what Character vector of metrics to extract. The default is the six capability indices. Request "PPM" explicitly to extract the nonconformity rate.
 #' @param ... Additional arguments (currently unused)
 #' @return A tibble with columns:
 #'   \describe{
@@ -22,42 +22,43 @@ extract_density_data <- function(obj, ...) {
 #' @rdname extract_density_data
 #' @export
 extract_density_data.bpc <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- match.arg(what, several.ok = TRUE)
-  extract_density_data(obj$metrics, what = what, ...)
+  what <- .qc_match_metrics(what)
+  metrics <- if ("PPM" %in% what && !"PPM" %in% names(obj$metrics)) .bpc_query_metrics(obj)$metrics else obj$metrics
+  extract_density_data(metrics, what = what, ...)
 }
 
 #' @rdname extract_density_data
 #' @export
 extract_density_data.pc <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- match.arg(what, several.ok = TRUE)
+  what <- .qc_match_metrics(what)
   extract_density_data(.pc_distribution_metrics(obj), what = what, ...)
 }
 
 #' @rdname extract_density_data
 #' @export
 extract_density_data.bpc_summary <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- match.arg(what, several.ok = TRUE)
+  what <- .qc_match_metrics(what)
   extract_density_data(obj$metrics, what = what, ...)
 }
 
 #' @rdname extract_density_data
 #' @export
 extract_density_data.pc_summary <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- match.arg(what, several.ok = TRUE)
+  what <- .qc_match_metrics(what)
   extract_density_data(.pc_distribution_metrics(obj), what = what, ...)
 }
 
 #' @rdname extract_density_data
 #' @export
 extract_density_data.qc_integration_result <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- match.arg(what, several.ok = TRUE)
+  what <- .qc_match_metrics(what)
   extract_density_data(obj$metrics, what = what, ...)
 }
 
 #' @rdname extract_density_data
 #' @export
 extract_density_data.capability_metrics <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- match.arg(what, several.ok = TRUE)
+  what <- .qc_match_metrics(what)
   distributions <- .as_qc_metric_distributions(obj, what = what)
 
   vctrs::vec_rbind(!!!lapply(distributions, function(dist) {
@@ -759,7 +760,7 @@ plot_density.capability_metrics <- function(
     ...
   ) {
 
-  what <- match.arg(what, several.ok = TRUE)
+  what <- .qc_match_metrics(what)
   axes <- match.arg(axes)
   point_estimate <- match.arg(point_estimate)
   ci <- match.arg(ci)

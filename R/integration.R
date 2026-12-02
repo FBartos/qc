@@ -232,9 +232,7 @@ create_prior_unit_information <- function(x) {
     )
   }
 
-  # Analyze all metrics
-  # Match order of MCMC results for consistency (Cp, Cpu, Cpl, Cpk, Cpc, Cpm)
-  metrics <- c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm")
+  metrics <- .qc_metric_names()
 
   # Pre-compute analytic divergence info for each metric.
   # With data (n > 0), the likelihood provides superexponential decay at sigma = 0,
@@ -255,24 +253,14 @@ create_prior_unit_information <- function(x) {
     setNames(rep(list(no_div), length(metrics)), metrics)
   }
 
-  # For prior-only mode with BayesTools priors, pre-generate shared samples
-  # so all metrics use the same (mu, sigma) draws for consistency.
-  mc_samples <- NULL
-  has_bt_priors <- inherits(prior, "PriorGeneric") &&
-                   !is.null(prior$bayestools_priors) &&
-                   inherits(prior$bayestools_priors$sigma, "prior")
-  if (is_prior_only && has_bt_priors) {
-    bt <- prior$bayestools_priors
-    n_mc <- qc.get_option("prior_mc_samples")
-    mc_samples <- list(
-      mu  = BayesTools::rng(bt$mu, n_mc),
-      sig = BayesTools::rng(bt$sigma, n_mc)
-    )
-  }
+  # Share prior draws across the metrics that use Monte Carlo summaries.
+  mc_samples <- if (is_prior_only)
+    .draw_independent_normal_prior(prior, qc.get_option("prior_mc_samples"))
 
   results <- lapply(metrics, function(m) {
     analyze_capability_integration(
-      mc_samples = mc_samples,
+      n_grid = if (m == "PPM") 193L else 512L,
+      mc_samples = if (inherits(prior, "PriorGeneric") || m == "PPM") mc_samples,
       divergence_info = divergence_map[[m]],
       request = .new_qc_integration_request(
         data = data,

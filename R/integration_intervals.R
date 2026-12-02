@@ -222,7 +222,8 @@
     mass_nonpositive = mass_nonpositive,
     left_tail_mass = left_tail_mass,
     right_tail_mass = right_tail_mass,
-    support_lower = support_lower
+    support_lower = support_lower,
+    support_upper = if (is.list(entry) && identical(entry$metric, "PPM")) 1e6 else Inf
   )
 }
 
@@ -284,10 +285,10 @@
   ], 1)
 
   if (!length(tail_density) || !is.finite(tail_density) || tail_density <= 0) {
-    return(Inf)
+    return(grid_info$support_upper)
   }
 
-  tail_start + tail_mass / tail_density
+  min(tail_start + tail_mass / tail_density, grid_info$support_upper)
 }
 
 .integration_interval_index <- function(value, interval_breaks) {

@@ -124,8 +124,9 @@ extract_samples.pc  <- function(fit, bootstrap) {
 #'
 #' Works for both \code{"mcmc"} and \code{"integration"} methods.  For MCMC
 #' fits the existing Stan samples are reused.  For integration fits with a
-#' conjugate NIG prior the posterior parameters are computed analytically and
-#' \code{n_samples} draws are generated from the NIG predictive.
+#' conjugate NIG prior, draws are generated from the NIG predictive.
+#' For prior-only integration fits with proper independent priors,
+#' draws are generated from the specified priors and likelihood.
 #'
 #' @param fit A fitted object of class \code{bpc}.
 #' @param n_samples Integer.  Number of predictive samples to draw.  Only
@@ -162,6 +163,12 @@ extract_predictive_samples.bpc <- function(fit, n_samples = 10000L, ...) {
 
   prior <- ir$prior
 
+  if (isTRUE(ir$cached_state$n == 0L)) {
+    samples <- .draw_independent_normal_prior(prior, n_samples)
+    if (!is.null(samples))
+      return(stats::rnorm(n_samples, mean = samples$mu, sd = samples$sig))
+  }
+
   if (!inherits(prior, "PriorConjugate")) {
     stop(
       "Predictive sampling from integration fits is only supported for conjugate (NIG) priors. ",
@@ -188,6 +195,23 @@ extract_predictive_samples.bpc <- function(fit, n_samples = 10000L, ...) {
   samples <- list(mu = mu, sigma = sigma)
   class(samples) <- "normal"
   samples_to_posterior_predictives(samples)
+}
+
+.draw_independent_normal_prior <- function(prior, n_samples) {
+  mu_prior <- prior$bayestools_priors$mu
+  sigma_prior <- prior$bayestools_priors$sigma
+  if (!inherits(mu_prior, "prior") || !.is_proper_prior_for_sampling(mu_prior))
+    return(NULL)
+
+  draw_sigma <- if (inherits(sigma_prior, "prior") && .is_proper_prior_for_sampling(sigma_prior)) {
+    function() BayesTools::rng(sigma_prior, n_samples)
+  } else if (inherits(prior, "PriorSemiConjugateSigma") && prior$alpha0 > 0 && prior$beta0 > 0) {
+    function() sqrt(1 / stats::rgamma(n_samples, shape = prior$alpha0, rate = prior$beta0))
+  } else {
+    return(NULL)
+  }
+
+  list(mu = BayesTools::rng(mu_prior, n_samples), sig = draw_sigma())
 }
 
 samples_to_percentiles          <- function(samples, sigma) {
@@ -313,6 +337,34 @@ samples_to_posterior_predictives.t      <- function(samples) {
   return(as.vector(samples[["mu"]] + stats::rt(length(samples[["mu"]]), df = samples[["nu"]]) * samples[["scale"]]))
 }
 
+.ppm_normal <- function(mu, sigma, LSL, USL) {
+  lower <- stats::pnorm((LSL - mu) / sigma)
+  upper <- stats::pnorm((mu - USL) / sigma)
+  at_limit <- sigma == 0 & mu %in% c(LSL, USL)
+  lower[at_limit & mu == LSL] <- 0
+  upper[at_limit & mu == USL] <- 0
+  1e6 * pmin(lower + upper, 1)
+}
+
+.samples_to_ppm <- function(samples, LSL, USL) {
+  if (inherits(samples, "normal")) {
+    return(.ppm_normal(samples$mu, samples$sigma, LSL, USL))
+  }
+
+  if (inherits(samples, "t")) {
+    return(with(samples, 1e6 * pmin(
+      stats::pt((LSL - mu) / scale, df = nu) +
+        stats::pt((mu - USL) / scale, df = nu),
+      1
+    )))
+  }
+
+  vapply(seq_len(.metric_sample_draw_count(samples)), function(i) {
+    predictive <- samples_to_posterior_predictives(.replicate_sample_draw(samples, i, 2048L))
+    1e6 * mean(predictive < LSL | predictive > USL)
+  }, numeric(1))
+}
+
 .capability_metrics_from_percentiles <- function(percentiles, E_abs_dev,
                                                  LSL, USL, target,
                                                  sigma_level = 3) {
@@ -373,6 +425,8 @@ samples_to_posterior_predictives.t      <- function(samples) {
     target = target,
     sigma_level = sigma
   )
+
+  lst$PPM <- .samples_to_ppm(raw_samples, LSL, USL)
 
   .new_capability_metrics(
     lst,

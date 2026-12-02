@@ -136,7 +136,8 @@ compute_metric_moments.PriorConjugate <- function(data, LSL, USL, prior,
     }
   }
 
-  if (metric %in% c("Cpm", "Cpc")) {
+  if (metric %in% c("Cpm", "Cpc", "PPM")) {
+    if (metric == "PPM") target <- mid
     # Smooth conjugate metrics do not admit a stable closed-form shortcut.
     return(.conjugate_smooth_metric_moments(
       mu_n, k_n, alpha_n, beta_n, LSL, USL, target, metric,
@@ -250,6 +251,16 @@ compute_metric_moments.PriorConjugate <- function(data, LSL, USL, prior,
     sigma_level = sigma_level
   )
   weights <- as.vector(z_weights) * rep(sigma_weights, each = nrow(z))
+
+  if (metric == "PPM") {
+    predictive_scale <- sqrt((beta_n / alpha_n) * (1 + 1 / k_n))
+    predictive_mean <- 1e6 * (
+      stats::pt((LSL - mu_n) / predictive_scale, df = df) +
+        stats::pt((mu_n - USL) / predictive_scale, df = df)
+    )
+    return(list(mean = predictive_mean,
+                sd = sqrt(sum(weights * (values - predictive_mean)^2))))
+  }
 
   E1 <- sum(weights * values)
   E2 <- sum(weights * values^2)
@@ -464,7 +475,7 @@ compute_metric_moments.PriorSemiConjugateMu <- function(data, LSL, USL, prior,
   M <- (LSL + USL) / 2
   if (is.null(target)) target <- M
 
-  if (!use_analytic || metric %in% c("Cpm", "Cpc")) {
+  if (!use_analytic || metric %in% c("Cpm", "Cpc", "PPM")) {
     generic_prior <- .semi_mu_as_generic_prior(prior)
     return(.integration_compute_metric_moments(
       use_analytic = FALSE,
@@ -1193,12 +1204,18 @@ compute_metric_moments.PriorSemiConjugateSigma <- function(data, LSL, USL, prior
   frame <- state$mu_frame
   h_max <- frame$h_max
 
-  if (!metric %in% c("Cp", "Cpu", "Cpl", "Cpk", "Cpm", "Cpc")) {
+  if (!metric %in% c("Cp", "Cpu", "Cpl", "Cpk", "Cpm", "Cpc", "PPM")) {
     stop("Unknown metric: ", metric)
   }
 
   # E[metric^k | mu] after integrating sigma^2 | mu ~ InvGamma(alpha_n, beta_n).
   metric_conditional_moments <- function(mu, beta_n) {
+    if (metric == "PPM") {
+      return(.semi_sigma_conditional_metric_moments(
+        mu, beta_n, alpha_n_eff, function(mu, sigma) .ppm_normal(mu, sigma, LSL, USL)
+      ))
+    }
+
     if (metric %in% c("Cpm", "Cpc")) {
       cpm_dist <- .cpm_spec_distance(LSL, USL, target)
       tol <- USL - LSL

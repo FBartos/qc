@@ -781,7 +781,11 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
     ))
   }
 
-  if (is_prior_only && has_sigma_quantile_prior) {
+  if (metric == "PPM") {
+    moments <- .integration_compute_metric_moments(request = request)
+    x_start <- 0
+    x_end <- 1e6
+  } else if (is_prior_only && has_sigma_quantile_prior) {
     # Fast path: compute grid bounds directly from sigma quantiles
     bounds <- .compute_metric_grid_bounds_from_quantiles(
       bt_priors$sigma, LSL, USL, metric, target,
@@ -817,7 +821,7 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
 
   # Negative-support metrics need explicit lower-tail coverage only when the
   # moment-based bound still leaves visible mass to its left.
-  if (metric_can_be_negative || divergence_info$mean_divergent || x_end > 50) {
+  if (metric != "PPM" && (metric_can_be_negative || divergence_info$mean_divergent || x_end > 50)) {
     try({
       S_fn <- .integration_make_solver(request = request)
 
@@ -924,7 +928,14 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
     }
 
     # Evaluate grid
-    grid_x <- seq(x_start, x_end, length.out = n_grid)
+    grid_x <- if (metric == "PPM") .ppm_grid_edges(backend$S, n_grid) else
+      seq(x_start, x_end, length.out = n_grid)
+    if (length(grid_x) == 1L) {
+      return(.analyze_degenerate_metric_distribution(
+        metric, list(type = "point", value = grid_x), n_grid,
+        divergence_info = divergence_info, metric_can_be_negative = FALSE
+      ))
+    }
     S_vals <- .integration_eval(
       backend$S,
       grid_x,
@@ -936,7 +947,7 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
 
     # Compute PDF via finite differences
     pdf_vals <- -diff(S_vals) / diff(grid_x)
-    mid_x <- (grid_x[-1] + grid_x[-n_grid]) / 2
+    mid_x <- (grid_x[-1L] + grid_x[-length(grid_x)]) / 2
     dx <- diff(grid_x)
 
     # Handle NaN/negative in PDF

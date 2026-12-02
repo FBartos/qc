@@ -97,6 +97,10 @@
 
   boundary_sd <- 1 / (sigma_level * sqrt(k_n))
 
+  if (metric == "PPM") {
+    return(list(type = "point", value = .ppm_normal(mu_n, 0, LSL, USL)))
+  }
+
   if (metric == "Cp") {
     return(list(type = "pos_inf"))
   }

@@ -59,6 +59,10 @@ make_solver.PriorConjugate <- function(data, LSL, USL, prior, metric = "Cpk",
     }
   }
 
+  if (metric == "PPM") {
+    return(.ppm_conjugate_survival(LSL, USL, post))
+  }
+
   # Analytic fast paths for Cp, Cpu, Cpl
   if (metric == "Cp") {
     return(function(c) {
@@ -233,11 +237,7 @@ make_solver.PriorSemiConjugateMu <- function(data, LSL, USL, prior,
   sigma_domain <- state$sigma_domain
   base_log_h_max <- state$base_log_h_max
 
-  function(c) {
-    if (!.metric_can_be_negative(metric) && c <= 0) return(1.0)
-    constr <- get_metric_constraints(metric, c, LSL, USL, target,
-                                     sigma_level = sigma_level)
-    s_max <- constr$s_max_fn()
+  constrained_probability <- function(s_max, mu_bounds) {
     if (!is.infinite(s_max) && s_max <= 0) return(0.0)
 
     sigma_lower <- max(sigma_support$lower, sigma_domain$lower)
@@ -252,7 +252,7 @@ make_solver.PriorSemiConjugateMu <- function(data, LSL, USL, prior,
       sigma <- exp(t)
       # P(mu in constraint region | sigma, data)
       sd_mu <- sigma / sqrt(k_n)
-      mb <- constr$mu_b_fn_vec(sigma)
+      mb <- mu_bounds(sigma)
       z_U <- (mb$upper - mu_n) / sd_mu
       z_L <- (mb$lower - mu_n) / sd_mu
 
@@ -275,6 +275,19 @@ make_solver.PriorSemiConjugateMu <- function(data, LSL, USL, prior,
     )$value
     prob <- exp(base_log_h_max - log_Z) * prob_scaled
     min(max(prob, 0), 1)
+  }
+
+  if (metric == "PPM") {
+    return(.ppm_survival(function(c) {
+      constraint <- .ppm_constraint(c, LSL, USL)
+      constrained_probability(constraint$sigma_max, constraint$bounds)
+    }))
+  }
+  function(c) {
+    if (!.metric_can_be_negative(metric) && c <= 0) return(1.0)
+    constraint <- get_metric_constraints(metric, c, LSL, USL, target,
+                                         sigma_level = sigma_level)
+    constrained_probability(constraint$s_max_fn(), constraint$mu_b_fn_vec)
   }
 }
 
@@ -375,6 +388,28 @@ make_solver.PriorSemiConjugateSigma <- function(data, LSL, USL, prior,
   if (is.null(target)) target <- (LSL + USL) / 2
   # Normalize to the same posterior mass used by the density solver.
   log_Z <- state$log_Z
+
+  if (metric == "PPM") {
+    return(.ppm_survival(function(c) {
+      log_integrand <- function(mu) {
+        beta_n <- beta0 + (sse + n * (mu - x_bar)^2) / 2
+        region <- .ppm_sigma_region(mu, c, LSL, USL)
+        log_mass <- .sigma_interval_log_prob_inv_gamma(
+          region$lower, region$upper,
+          shape = alpha_n_eff, rate = beta_n
+        )
+        state$log_weight(mu) + log_mass - log_Z
+      }
+
+      .semi_sigma_integrate_log_mu(
+        log_integrand, state$mu_frame,
+        lower = if (c <= 5e5) LSL else -Inf,
+        upper = if (c <= 5e5) USL else Inf,
+        rel.tol = 1e-5
+      )$value
+    }))
+  }
+
 
   function(c) {
     if (!.metric_can_be_negative(metric) && c <= 0) return(1.0)

@@ -582,7 +582,7 @@ bpc <- function(
   is_integration <- identical(object$method, "integration")
   sigma_changed <- .qc_sigma_changed(object$metrics, sigma)
 
-  if (is.null(limits) && !sigma_changed) {
+  if (is.null(limits) && !sigma_changed && "PPM" %in% names(object$metrics)) {
     return(list(
       metrics = object$metrics,
       integration_result = if (is_integration) object$integration_result else NULL

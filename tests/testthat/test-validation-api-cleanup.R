@@ -273,6 +273,7 @@ testthat::test_that("capability metrics fall back to default E_abs_dev for exten
     as.numeric(metrics$Cpc),
     rep(expected_cpc, length(predictive_draws))
   )
+  testthat::expect_equal(metrics$PPM, rep(0, length(predictive_draws)))
   testthat::expect_gt(predictive_calls, 0L)
 
   distributions <- attr(metrics, "distributions")

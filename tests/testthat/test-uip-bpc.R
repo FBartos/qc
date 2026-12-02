@@ -8,7 +8,7 @@ test_that("bpc with UIP via integration method returns a valid bpc object", {
 
   expect_s3_class(fit, "bpc")
   expect_equal(fit$method, "integration")
-  expect_named(fit$coefficients, c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"))
+  expect_named(fit$coefficients, c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm", "PPM"))
   expect_true(all(is.finite(fit$coefficients)))
   expect_true(all(fit$coefficients > 0))
 })

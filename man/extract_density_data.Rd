@@ -53,7 +53,7 @@ extract_density_data(obj, ...)
 
 \item{...}{Additional arguments (currently unused)}
 
-\item{what}{Character vector of metrics to extract (default: all six metrics)}
+\item{what}{Character vector of metrics to extract. The default is the six capability indices. Request "PPM" explicitly to extract the nonconformity rate.}
 }
 \value{
 A tibble with columns:

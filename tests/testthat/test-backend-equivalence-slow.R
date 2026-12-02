@@ -18,7 +18,7 @@ test_that("Conjugate backends agree for all metrics under matched Jeffreys prior
 
   summaries <- expect_fit_summaries_close(
     pair,
-    metrics = qc:::.qc_metric_names(),
+    metrics = setdiff(qc:::.qc_metric_names(), "PPM"),
     columns = c("mean", "median", "lower", "upper"),
     abs_tol = 0.03,
     rel_tol = 0.02
@@ -27,7 +27,7 @@ test_that("Conjugate backends agree for all metrics under matched Jeffreys prior
   expect_interval_summary_close(
     summary_int = summaries$integration,
     summary_mcmc = summaries$mcmc,
-    metrics = qc:::.qc_metric_names(),
+    metrics = setdiff(qc:::.qc_metric_names(), "PPM"),
     abs_tol = 0.02
   )
 })
@@ -56,7 +56,7 @@ test_that("Semi-conjugate mu backends agree on summaries and interval probabilit
 
   summaries <- expect_fit_summaries_close(
     pair,
-    metrics = qc:::.qc_metric_names(),
+    metrics = setdiff(qc:::.qc_metric_names(), "PPM"),
     columns = c("mean", "median", "lower", "upper"),
     abs_tol = 0.05,
     rel_tol = 0.05,
@@ -95,7 +95,7 @@ test_that("Semi-conjugate sigma backends agree on summaries and interval probabi
 
   summaries <- expect_fit_summaries_close(
     pair,
-    metrics = qc:::.qc_metric_names(),
+    metrics = setdiff(qc:::.qc_metric_names(), "PPM"),
     columns = c("mean", "median", "lower", "upper"),
     abs_tol = 0.05,
     rel_tol = 0.05,
@@ -135,7 +135,7 @@ test_that("Non-conjugate matched priors agree on summaries and interval probabil
 
   summaries <- expect_fit_summaries_close(
     pair,
-    metrics = qc:::.qc_metric_names(),
+    metrics = setdiff(qc:::.qc_metric_names(), "PPM"),
     columns = c("mean", "median", "lower", "upper"),
     abs_tol = 0.08,
     rel_tol = 0.05
@@ -144,7 +144,7 @@ test_that("Non-conjugate matched priors agree on summaries and interval probabil
   expect_interval_summary_close(
     summary_int = summaries$integration,
     summary_mcmc = summaries$mcmc,
-    metrics = qc:::.qc_metric_names(),
+    metrics = setdiff(qc:::.qc_metric_names(), "PPM"),
     abs_tol = 0.03
   )
 })
