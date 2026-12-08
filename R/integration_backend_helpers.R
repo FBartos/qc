@@ -130,13 +130,9 @@
   min(max(p_lower - p_upper, 0), 1)
 }
 
-.integration_interval_probs_from_samples <- function(samples, interval_breaks) {
-  bin_counts <- table(cut(
-    samples,
-    breaks = interval_breaks,
-    include.lowest = TRUE
-  ))
-  as.numeric(bin_counts) / sum(bin_counts)
+.integration_interval_probs_from_samples <- function(samples, interval_breaks, right = TRUE) {
+  bins <- cut(samples, breaks = interval_breaks, right = right, include.lowest = TRUE, labels = FALSE)
+  tabulate(bins, length(interval_breaks) - 1L) / length(samples)
 }
 
 .integration_interval_probs_from_degenerate <- function(dist, interval_breaks) {
@@ -154,10 +150,6 @@
   probs <- vapply(seq_len(n_intervals), function(i) {
     .degenerate_metric_prob(dist, interval_breaks[c(i, i + 1L)])
   }, numeric(1))
-  total <- sum(probs)
-  if (total > 0) {
-    probs <- probs / total
-  }
   probs
 }
 
@@ -177,15 +169,17 @@
   NULL
 }
 
-.integration_direct_interval_probs <- function(entry, interval_breaks) {
+.integration_direct_interval_probs <- function(entry, interval_breaks, normalize = TRUE) {
   interval_breaks <- .integration_validate_interval_breaks(interval_breaks)
 
   direct_probs <- .integration_basic_interval_probs_from_entry(entry, interval_breaks)
   if (!is.null(direct_probs)) {
+    if (normalize && sum(direct_probs) > 0)
+      direct_probs <- direct_probs / sum(direct_probs)
     return(direct_probs)
   }
 
-  .integration_interval_probs_from_grid(entry, interval_breaks)
+  .integration_interval_probs_from_grid(entry, interval_breaks, normalize = normalize)
 }
 
 .new_integration_grid_entry <- function(metric, grid, area, tail_info,

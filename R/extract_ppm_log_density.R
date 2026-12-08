@@ -37,15 +37,32 @@ extract_ppm_log_density <- function(obj, floor = 1e-6) {
       data <- data.frame(x = density$x, density = density$y * (1 - floor_mass) / area)
     }
   } else {
-    floor_mass <- .qc_metric_distribution_interval_probs(dist, c(-Inf, floor, Inf))[1L]
-    if (floor_mass > 0) atoms <- data.frame(x = log10(floor), mass = floor_mass)
-    grid <- dist$entry$grid
-    grid <- grid[grid$x > floor, , drop = FALSE]
-    data <- data.frame(x = log10(grid$x), density = grid$density * grid$x * log(10) * dist$entry$grid_mass)
-    if (nrow(data) < 2L) {
-      # A very narrow distribution can be wholly below the display floor.
-      data <- data.frame(x = log10(floor) + c(0, 1), density = 0)
+    entry <- dist$entry
+    grid <- entry$grid
+    edges <- c(floor, grid$x_right[grid$x_right > floor & grid$x_right < 1e6], 1e6)
+    if (!is.null(grid$mass)) {
+      masses <- grid$mass[grid$x_right > floor]
+      floor_mass <- .qc_metric_distribution_interval_probs(dist, c(-Inf, floor, Inf))[1L]
+      masses[1L] <- pmin(masses[1L], pmax(0, 1 - floor_mass - sum(masses[-1L])))
+      floor_mass <- 1 - sum(masses)
+    } else {
+      probs <- .qc_metric_distribution_interval_probs(dist, c(-Inf, head(edges, -1L), Inf))
+      floor_mass <- probs[1L]
+      masses <- probs[-1L]
     }
+    if (floor_mass > 0) atoms <- data.frame(x = log10(floor), mass = floor_mass)
+
+    # Repeated edges give each bin its full mass when the curve is drawn with lines.
+    log_edges <- log10(edges)
+    widths <- diff(log_edges)
+    collapsed <- widths == 0 & masses > 0
+    if (any(collapsed))
+      atoms <- rbind(atoms, data.frame(x = tail(log_edges, -1L)[collapsed], mass = masses[collapsed]))
+    density <- masses[widths > 0] / widths[widths > 0]
+    data <- data.frame(
+      x = as.vector(rbind(head(log_edges, -1L)[widths > 0], tail(log_edges, -1L)[widths > 0])),
+      density = rep(density, each = 2L)
+    )
   }
 
   list(data = data, atoms = atoms)

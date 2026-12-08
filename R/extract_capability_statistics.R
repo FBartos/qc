@@ -59,15 +59,7 @@ extract_interval_probabilities <- function(obj, breaks, what, right = TRUE) {
   breaks <- .integration_validate_interval_breaks(breaks)
   BayesTools::check_bool(right, "right", check_length = 1, allow_NA = FALSE)
 
-  lapply(.coerce_qc_metric_distributions(obj, what = what), function(dist) {
-    if (!right) {
-      values <- dist$samples %||% dist$entry$samples %||% dist$entry$degenerate$value
-      if (!is.null(values)) {
-        counts <- tabulate(cut(values, breaks, right = FALSE, include.lowest = TRUE, labels = FALSE),
-                           length(breaks) - 1L)
-        return(counts / sum(counts))
-      }
-    }
-    .qc_metric_distribution_interval_probs(dist, breaks)
-  })
+  lapply(.coerce_qc_metric_distributions(obj, what = what),
+         .qc_metric_distribution_interval_probs,
+         interval_breaks = breaks, right = right)
 }

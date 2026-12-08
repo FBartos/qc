@@ -66,26 +66,55 @@
   })
 }
 
-.ppm_grid_edges <- function(survival, n_grid) {
-  # Use a logit coordinate to locate the bulk, even when PPM is near an endpoint.
-  to_ppm <- function(x) 1e6 * stats::plogis(x)
-  limits <- c(log(.Machine$double.xmin) - log(1e6), -log(.Machine$double.eps))
-  probabilities <- survival(to_ppm(limits))
-  boundary <- function(p) {
-    if (probabilities[1] <= p) return(limits[1])
-    if (probabilities[2] >= p) return(limits[2])
-    stats::uniroot(function(x) survival(to_ppm(x)) - p, limits,
-                   f.lower = probabilities[1] - p,
-                   f.upper = probabilities[2] - p, tol = 1e-5)$root
-  }
+.ppm_scale <- function(x) {
+  # Scaling before exponentiation keeps the lower search endpoint representable.
+  ifelse(x < 0, exp(pmin(x, 0) + log(1e6)) / (1 + exp(pmin(x, 0))),
+         1e6 * stats::plogis(x))
+}
 
-  q <- c(boundary(0.99999), boundary(0.00001))
-  if (q[1] == q[2]) {
-    if (q[1] == limits[1]) return(0)
-    if (q[1] == limits[2]) return(1e6)
-    return(to_ppm(q[1]))
-  }
-  unique(to_ppm(seq(q[1], q[2], length.out = n_grid)))
+.ppm_quantile_coordinates <- function(S, probs) {
+  limits <- c(log(.Machine$double.xmin) - log(1e6), -log(.Machine$double.eps))
+  survival <- S(.ppm_scale(limits))
+  vapply(probs, function(p) {
+    if (survival[1L] <= p) return(limits[1L])
+    if (survival[2L] >= p) return(limits[2L])
+    stats::uniroot(function(x) S(.ppm_scale(x)) - p, limits,
+                   f.lower = survival[1L] - p,
+                   f.upper = survival[2L] - p, tol = 1e-5)$root
+  }, numeric(1))
+}
+
+.ppm_quantiles <- function(S, probs) {
+  endpoints <- .ppm_quantile_coordinates(S, 1 - probs)
+  quantiles <- .ppm_scale(endpoints)
+  quantiles[probs <= 1 - S(0)] <- 0
+  quantiles[probs == 1] <- if (S(0) == 0) 0 else 1e6
+  quantiles
+}
+
+.analyze_ppm_distribution <- function(S, moments, n_grid, divergence_info) {
+  positive_mass <- S(0)
+  limits <- .ppm_quantile_coordinates(S, positive_mass * c(0.99999, 0.00001))
+  edges <- sort(unique(c(0, .ppm_scale(seq(limits[1L], limits[2L], length.out = n_grid)), 1e6)))
+  mass <- -diff(cummin(S(edges)))
+  width <- diff(edges)
+  grid <- data.frame(x = head(edges, -1L) + width / 2,
+                     density = pmin(mass / width, .Machine$double.xmax),
+                     x_left = head(edges, -1L), x_right = tail(edges, -1L),
+                     width = width, mass = mass)
+  entry <- .new_integration_grid_entry("PPM", grid, sum(mass), list(
+    mass_nonpositive = 1 - positive_mass, left_tail_mass = 0,
+    right_tail_mass = 0, support_lower = 0
+  ))
+  quantiles <- .ppm_quantiles(S, c(0.025, 0.5, 0.975))
+  hdi <- if (positive_mass <= 0.05) c(0, 0) else
+    .integration_hdi_from_density(grid, grid$density, 0.95, entry$area, entry)
+  entry$stats <- c(
+    Mean = moments$mean, Median = quantiles[2L], SD = moments$sd,
+    Q2.5 = quantiles[1L], Q97.5 = quantiles[3L], HDI_Lo = hdi[1L], HDI_Hi = hdi[2L]
+  )
+  entry$divergence_info <- divergence_info
+  entry
 }
 
 .ppm_sigma_region <- function(mu, c, LSL, USL) {

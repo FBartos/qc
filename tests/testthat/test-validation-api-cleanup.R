@@ -255,6 +255,15 @@ testthat::test_that("capability metrics fall back to default E_abs_dev for exten
   )
 
   fit <- structure(list(), class = "qc_test_fit_default_e_abs_dev")
+  testthat::expect_error(
+    qc:::.compute_capability_metrics(fit, LSL = -3, USL = 3, target = 0),
+    "must supply a tail calculation for PPM"
+  )
+  base::registerS3method(
+    ".samples_to_ppm", "qc_test_samples_default_e_abs_dev",
+    function(samples, LSL, USL) rep(0, length(samples$draw_id)),
+    envir = asNamespace("qc")
+  )
   metrics <- qc:::.compute_capability_metrics(
     fit,
     LSL = -3,

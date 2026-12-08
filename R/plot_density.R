@@ -22,42 +22,40 @@ extract_density_data <- function(obj, ...) {
 #' @rdname extract_density_data
 #' @export
 extract_density_data.bpc <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- .qc_match_metrics(what)
-  metrics <- if ("PPM" %in% what && !"PPM" %in% names(obj$metrics)) .bpc_query_metrics(obj)$metrics else obj$metrics
-  extract_density_data(metrics, what = what, ...)
+  .extract_density_data(obj, what)
 }
 
 #' @rdname extract_density_data
 #' @export
 extract_density_data.pc <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- .qc_match_metrics(what)
-  extract_density_data(.pc_distribution_metrics(obj), what = what, ...)
+  .extract_density_data(obj, what)
 }
 
 #' @rdname extract_density_data
 #' @export
 extract_density_data.bpc_summary <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- .qc_match_metrics(what)
-  extract_density_data(obj$metrics, what = what, ...)
+  .extract_density_data(obj, what)
 }
 
 #' @rdname extract_density_data
 #' @export
 extract_density_data.pc_summary <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- .qc_match_metrics(what)
-  extract_density_data(.pc_distribution_metrics(obj), what = what, ...)
+  .extract_density_data(obj, what)
 }
 
 #' @rdname extract_density_data
 #' @export
 extract_density_data.qc_integration_result <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  what <- .qc_match_metrics(what)
-  extract_density_data(obj$metrics, what = what, ...)
+  .extract_density_data(obj, what)
 }
 
 #' @rdname extract_density_data
 #' @export
 extract_density_data.capability_metrics <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
+  .extract_density_data(obj, what)
+}
+
+.extract_density_data <- function(obj, what) {
   what <- .qc_match_metrics(what)
   distributions <- .as_qc_metric_distributions(obj, what = what)
 
@@ -120,7 +118,8 @@ extract_point_estimates <- function(obj, what, point_estimate, dfDensity, stats_
   # Build density functions for y-value lookup
   listOfFuns <- setNames(lapply(what, function(name) {
     subset_df <- dfDensity[dfDensity$metric == name, ]
-    stats::approxfun(subset_df$x, subset_df$density, rule = 2, yleft = 0, yright = 0)
+    stats::approxfun(subset_df$x, subset_df$density, rule = 2, yleft = 0, yright = 0,
+                     ties = if (name == "PPM") "ordered" else mean)
   }), what)
 
   vctrs::vec_rbind(!!!lapply(distributions, function(dist) {
@@ -173,7 +172,8 @@ extract_ci_data <- function(obj, what, ci, ci_level, dfDensity,
   # Build density functions for area computation
   listOfFuns <- setNames(lapply(what, function(name) {
     subset_df <- dfDensity[dfDensity$metric == name, ]
-    stats::approxfun(subset_df$x, subset_df$density, rule = 2, yleft = 0, yright = 0)
+    stats::approxfun(subset_df$x, subset_df$density, rule = 2, yleft = 0, yright = 0,
+                     ties = if (name == "PPM") "ordered" else mean)
   }), what)
 
   # Get CI bounds
@@ -276,7 +276,7 @@ default_region_cutoffs <- function() {
   split_df <- split(dfLines, dfLines$metric)
 
   processed <- lapply(split_df, function(d) {
-    y_cut <- stats::approx(d$x, d$y, xout = cutoffs, rule = 2)$y
+    y_cut <- stats::approx(d$x, d$y, xout = cutoffs, rule = 2, ties = "ordered")$y
 
     cut_df <- d[rep(1L, 2L * length(cutoffs)), ]
     cut_df$x <- rep(cutoffs, each = 2L)

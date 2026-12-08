@@ -185,6 +185,11 @@ create_prior_unit_information <- function(x) {
   )
 }
 
+.integration_prior_draws <- function(prior, cached_state) {
+  if ((cached_state$n %||% 0L) == 0L && .can_draw_independent_normal_prior(prior))
+    .draw_independent_normal_prior(prior, qc.get_option("prior_mc_samples"))
+}
+
 .bpc_fit_integration_normal <- function(data, LSL, USL, target, prior,
                                         sigma = 3, sample_priors = FALSE,
                                         cached_state = NULL) {
@@ -254,8 +259,7 @@ create_prior_unit_information <- function(x) {
   }
 
   # Share prior draws across the metrics that use Monte Carlo summaries.
-  mc_samples <- if (is_prior_only)
-    .draw_independent_normal_prior(prior, qc.get_option("prior_mc_samples"))
+  mc_samples <- .integration_prior_draws(prior, cached_state)
 
   results <- lapply(metrics, function(m) {
     analyze_capability_integration(

@@ -19,6 +19,7 @@
   if (!is.null(degenerate)) {
     return(switch(degenerate$type,
       "point" = degenerate$value,
+      "ppm_boundary" = if (degenerate$k >= 1) 5e5 else 0,
       "normal" = degenerate$mean,
       "pos_inf" = Inf,
       "neg_inf" = -Inf,
@@ -158,7 +159,7 @@
   density[!valid] <- 0
   width[!valid] <- 0
 
-  cond_mass <- density * width
+  cond_mass <- grid$mass %||% (density * width)
   total_cond_mass <- sum(cond_mass)
   if (!is.finite(total_cond_mass) || total_cond_mass <= 0) {
     return(NULL)
@@ -207,8 +208,8 @@
   }
 
   support_lower <- support_lower %||% min(edges$left[width > 0], na.rm = TRUE)
-  abs_density <- density * (grid_mass / total_cond_mass)
-  abs_mass <- abs_density * width
+  abs_mass <- cond_mass * (grid_mass / total_cond_mass)
+  abs_density <- pmin(ifelse(width > 0, abs_mass / width, 0), .Machine$double.xmax)
 
   list(
     x = if (!is.null(grid) && !is.null(grid$x)) as.numeric(grid$x) else as.numeric(x),
@@ -238,7 +239,7 @@
     stop("`interval_breaks` must not contain missing values.")
   }
 
-  interior_idx <- seq.int(2L, length(interval_breaks) - 1L)
+  interior_idx <- seq_len(length(interval_breaks) - 2L) + 1L
   if (length(interior_idx) > 0L &&
       any(!is.finite(interval_breaks[interior_idx]))) {
     stop("`interval_breaks` must have finite interior break points.")
@@ -375,6 +376,11 @@
 
 .integration_hdi_from_density <- function(x, density, ci_level, area = 1,
                                           entry = NULL) {
+  ci_level <- max(min(ci_level, 1), 0)
+  zero_mass <- if (is.list(entry)) entry$mass_nonpositive
+  if (!is.null(zero_mass) && is.finite(zero_mass) && zero_mass > 0 && ci_level <= zero_mass)
+    return(c(0, 0))
+
   grid_info <- .integration_density_grid_info(
     entry = entry,
     x = x,
@@ -384,8 +390,6 @@
   if (is.null(grid_info)) {
     return(c(NA_real_, NA_real_))
   }
-
-  ci_level <- max(min(ci_level, 1), 0)
 
   if (ci_level <= grid_info$mass_nonpositive) {
     return(c(0, 0))
@@ -416,7 +420,8 @@
     upper <- max(upper, .integration_right_tail_endpoint(grid_info, tail_mass_needed))
   }
 
-  c(min(grid_info$left[hdi_idx]), upper)
+  lower <- if (is.list(entry) && identical(entry$metric, "PPM") && grid_info$mass_nonpositive > 0) 0 else min(grid_info$left[hdi_idx])
+  c(lower, upper)
 }
 
 .integration_hdi_from_samples <- function(x, ci_level) {
@@ -440,7 +445,7 @@
   c(x[best_ci], x[best_ci + n_ci])
 }
 
-.integration_interval_probs_from_grid <- function(entry, interval_breaks) {
+.integration_interval_probs_from_grid <- function(entry, interval_breaks, normalize = TRUE) {
   if (!is.list(entry) || is.null(entry$grid)) {
     return(NULL)
   }
@@ -537,11 +542,7 @@
     }
   }
 
-  total <- sum(probs)
-  if (total > 0) {
-    probs <- probs / total
-  }
-
+  if (normalize && sum(probs) > 0) probs <- probs / sum(probs)
   probs
 }
 
@@ -549,7 +550,7 @@
                                                    metric, prior, cached_state,
                                                    LSL, USL, target,
                                                    sigma_level = 3,
-                                                   request = NULL) {
+                                                   request = NULL, normalize = TRUE) {
   request <- .as_qc_integration_request(
     request = request,
     data = numeric(0),
@@ -571,10 +572,10 @@
 
   interval_breaks <- .integration_validate_interval_breaks(interval_breaks)
   n_intervals <- length(interval_breaks) - 1L
-  probs <- .integration_direct_interval_probs(entry, interval_breaks)
+  probs <- .integration_direct_interval_probs(entry, interval_breaks, normalize = normalize)
 
   if (is.null(probs)) {
-    grid_probs <- .integration_interval_probs_from_grid(entry, interval_breaks)
+    grid_probs <- .integration_interval_probs_from_grid(entry, interval_breaks, normalize = normalize)
 
     probs <- vapply(seq_len(n_intervals), function(j) {
       lo <- interval_breaks[j]
@@ -608,10 +609,8 @@
     }
   }
 
-  total <- sum(probs)
-  if (total > 0) {
-    probs <- probs / total
-  }
+  if (normalize && sum(probs) > 0)
+    probs <- probs / sum(probs)
 
   probs
 }

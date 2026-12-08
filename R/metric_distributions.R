@@ -90,11 +90,38 @@
 }
 
 .as_qc_metric_distributions.bpc <- function(obj, what = .qc_metric_names(), ...) {
-  .as_qc_metric_distributions(obj$metrics, what = what, ...)
+  metrics <- obj$metrics
+  if ("PPM" %in% what && !"PPM" %in% names(metrics))
+    metrics <- .bpc_query_metrics(obj)$metrics
+  .as_qc_metric_distributions(metrics, what = what, ...)
 }
 
 .as_qc_metric_distributions.bpc_summary <- function(obj, what = .qc_metric_names(), ...) {
-  .as_qc_metric_distributions(obj$metrics, what = what, ...)
+  metrics <- obj$metrics
+  ir <- obj$integration_result
+  if (!"PPM" %in% what || "PPM" %in% names(metrics) ||
+      is.null(ir$prior) || is.null(ir$cached_state))
+    return(.as_qc_metric_distributions(metrics, what = what, ...))
+
+  limits <- .qc_metrics_limits(metrics)
+  sigma <- ir$sigma %||% attr(metrics, "sigma") %||% 3
+  context <- .new_qc_metric_context(
+    prior = ir$prior, cached_state = ir$cached_state,
+    LSL = limits$LSL, USL = limits$USL, target = limits$target, sigma_level = sigma
+  )
+  mc_samples <- .integration_prior_draws(ir$prior, ir$cached_state)
+  entry <- analyze_capability_integration(
+    n_grid = 193L, mc_samples = mc_samples,
+    request = .new_qc_integration_request(
+      data = numeric(0), LSL = limits$LSL, USL = limits$USL, target = limits$target,
+      prior = ir$prior, cached_state = ir$cached_state, sigma_level = sigma, metric = "PPM"
+    )
+  )
+
+  other <- setdiff(what, "PPM")
+  distributions <- if (length(other)) .as_qc_metric_distributions(metrics, what = other, ...) else list()
+  distributions$PPM <- .new_qc_metric_distribution("PPM", entry = entry, context = context)
+  distributions[what]
 }
 
 .pc_distribution_metrics <- function(obj,
@@ -112,7 +139,10 @@
 }
 
 .as_qc_metric_distributions.pc <- function(obj, what = .qc_metric_names(), ...) {
-  .as_qc_metric_distributions(.pc_distribution_metrics(obj), what = what, ...)
+  metrics <- .pc_distribution_metrics(obj)
+  if ("PPM" %in% what && !"PPM" %in% names(metrics))
+    metrics <- .pc_query_metrics(obj)$metrics_boot
+  .as_qc_metric_distributions(metrics, what = what, ...)
 }
 
 .as_qc_metric_distributions.pc_summary <- function(obj, what = .qc_metric_names(), ...) {
@@ -220,6 +250,13 @@
 
     if (is.null(grid$x) || is.null(grid$density)) {
       stop("Integration grids must contain both 'x' and 'density' columns.")
+    }
+
+    if (identical(entry$metric, "PPM") && !is.null(grid$mass)) {
+      return(tibble::tibble(
+        x = as.vector(rbind(grid$x_left, grid$x_right)),
+        density = rep(grid$density, each = 2L)
+      ))
     }
 
     return(tibble::tibble(
@@ -349,6 +386,16 @@
     ))
   }
 
+  if (dist$metric == "PPM" && ci == "central" && !is.null(dist$entry$grid$mass)) {
+    if (isTRUE(all.equal(ci_level, 0.95)))
+      return(unname(dist$entry$stats[c("Q2.5", "Q97.5")]))
+    request <- .qc_metric_distribution_request(dist)
+    if (!is.null(request)) {
+      h <- (1 - ci_level) / 2
+      return(.ppm_quantiles(.integration_make_solver(request = request), c(h, 1 - h)))
+    }
+  }
+
   .integration_interval_from_entry(
     dist$entry %||% dist$stats,
     ci = ci,
@@ -358,33 +405,12 @@
   )
 }
 
-.qc_metric_distribution_interval_probs <- function(dist, interval_breaks) {
-  if (!is.null(dist$samples)) {
-    return(.integration_interval_probs_from_samples(dist$samples, interval_breaks))
-  }
-
-  entry <- dist$entry
-  direct_probs <- .integration_direct_interval_probs(entry, interval_breaks)
-  if (!is.null(direct_probs)) {
-    return(direct_probs)
-  }
-
+.qc_metric_distribution_request <- function(dist) {
   context <- dist$context
-  has_solver_context <- !is.null(context) &&
-    !is.null(context$prior) &&
-    !is.null(context$LSL) &&
-    !is.null(context$USL)
+  if (is.null(context$prior) || is.null(context$LSL) || is.null(context$USL))
+    return(NULL)
 
-  if (!has_solver_context) {
-    grid_probs <- .integration_interval_probs_from_grid(entry, interval_breaks)
-    if (!is.null(grid_probs)) {
-      return(grid_probs)
-    }
-
-    stop("This integration metric distribution does not expose interval probabilities.")
-  }
-
-  request <- .new_qc_integration_request(
+  .new_qc_integration_request(
     data = numeric(0),
     LSL = context$LSL,
     USL = context$USL,
@@ -394,18 +420,48 @@
     cached_state = context$cached_state,
     sigma_level = context$sigma_level
   )
+}
+
+.qc_metric_distribution_interval_probs <- function(dist, interval_breaks, right = TRUE) {
+  interval_breaks <- .integration_validate_interval_breaks(interval_breaks)
+  if (identical(interval_breaks, c(-Inf, Inf))) return(1)
+
+  entry <- dist$entry
+  samples <- dist$samples %||% entry$samples %||% entry$degenerate$value
+  if (!is.null(samples))
+    return(.integration_interval_probs_from_samples(samples, interval_breaks, right = right))
+
+  if (dist$metric == "PPM" && !is.null(entry$grid$mass)) {
+    request <- .qc_metric_distribution_request(dist)
+    if (!is.null(request)) {
+      survival <- .integration_make_solver(request = request)(interval_breaks)
+      zero <- interval_breaks == 0
+      if (right) zero[-1L] <- FALSE else zero[length(zero)] <- FALSE
+      survival[zero] <- 1
+      return(pmax(0, -diff(survival)))
+    }
+  }
+
+  direct_probs <- .integration_direct_interval_probs(entry, interval_breaks, normalize = FALSE)
+  if (!is.null(direct_probs)) {
+    if (!right && dist$metric == "PPM" && (entry$mass_nonpositive %||% 0) > 0) {
+      zero <- match(0, interval_breaks)
+      if (!is.na(zero) && zero > 1L && zero < length(interval_breaks)) {
+        direct_probs[zero - 1L] <- direct_probs[zero - 1L] - entry$mass_nonpositive
+        direct_probs[zero] <- direct_probs[zero] + entry$mass_nonpositive
+      }
+    }
+    return(direct_probs)
+  }
+  request <- .qc_metric_distribution_request(dist)
+  if (is.null(request))
+    stop("This integration metric distribution does not expose interval probabilities.")
 
   .integration_interval_probs_from_entry(
     entry = entry,
     interval_breaks = interval_breaks,
-    metric = dist$metric,
-    prior = context$prior,
-    cached_state = context$cached_state,
-    LSL = context$LSL,
-    USL = context$USL,
-    target = context$target,
-    sigma_level = context$sigma_level,
-    request = request
+    request = request,
+    normalize = FALSE
   )
 }
 
@@ -416,8 +472,10 @@
   if (!is.null(samples)) return(mean(samples >= lower & samples <= upper))
   if (is.list(entry) && identical(entry$degenerate$type, "point"))
     return(as.numeric(entry$degenerate$value >= lower && entry$degenerate$value <= upper))
-  if (lower == upper) return(0)
+  if (lower == upper)
+    return(if (dist$metric == "PPM" && lower == 0) entry$mass_nonpositive %||% 0 else 0)
   if (identical(lower, -Inf) && identical(upper, Inf)) return(1)
+  if (dist$metric == "PPM") return(.qc_metric_distribution_interval_probs(dist, c(lower, upper)))
   breaks <- sort(unique(c(-Inf, lower, upper, Inf)))
   probabilities <- .qc_metric_distribution_interval_probs(dist, breaks)
   sum(probabilities[head(breaks, -1L) >= lower & tail(breaks, -1L) <= upper])

@@ -163,55 +163,58 @@ extract_predictive_samples.bpc <- function(fit, n_samples = 10000L, ...) {
 
   prior <- ir$prior
 
-  if (isTRUE(ir$cached_state$n == 0L)) {
-    samples <- .draw_independent_normal_prior(prior, n_samples)
-    if (!is.null(samples))
-      return(stats::rnorm(n_samples, mean = samples$mu, sd = samples$sig))
-  }
-
-  if (!inherits(prior, "PriorConjugate")) {
-    stop(
-      "Predictive sampling from integration fits is only supported for conjugate (NIG) priors. ",
-      "Refit with 'method = \"mcmc\"' to obtain predictive samples with non-conjugate priors."
+  if (inherits(prior, "PriorConjugate")) {
+    posterior_info <- .compute_validated_conjugate_posterior(
+      prior,
+      data = numeric(0),
+      cached_state = ir$cached_state,
+      context = "The conjugate posterior predictive distribution"
     )
+    post <- posterior_info$post
+    if (posterior_info$is_degenerate)
+      return(rep(post$mu_n, n_samples))
+
+    scale <- sqrt((post$beta_n / post$alpha_n) * (1 + 1 / post$k_n))
+    return(post$mu_n + scale * stats::rt(n_samples, df = 2 * post$alpha_n))
   }
 
-  posterior_info <- .compute_validated_conjugate_posterior(
-    prior,
-    data = numeric(0),
-    cached_state = ir$cached_state,
-    context = "The conjugate posterior predictive distribution"
+  if (isTRUE(ir$cached_state$n == 0L) && .can_draw_independent_normal_prior(prior)) {
+    samples <- .draw_independent_normal_prior(prior, n_samples)
+    return(stats::rnorm(n_samples, mean = samples$mu, sd = samples$sig))
+  }
+
+  stop(
+    "Predictive sampling from integration fits requires a conjugate (NIG) prior ",
+    "or a prior-only fit with supported proper independent priors. ",
+    "Refit with 'method = \"mcmc\"' to obtain other predictive samples.",
+    call. = FALSE
   )
-  post <- posterior_info$post
+}
 
-  if (posterior_info$is_degenerate) {
-    return(rep(post$mu_n, n_samples))
-  }
-
-  sigma2  <- 1 / stats::rgamma(n_samples, shape = post$alpha_n, rate = post$beta_n)
-  sigma   <- sqrt(sigma2)
-  mu      <- stats::rnorm(n_samples, mean = post$mu_n, sd = sigma / sqrt(post$k_n))
-
-  samples <- list(mu = mu, sigma = sigma)
-  class(samples) <- "normal"
-  samples_to_posterior_predictives(samples)
+.can_draw_independent_normal_prior <- function(prior) {
+  mu_prior <- prior$bayestools_priors$mu
+  sigma_prior <- prior$bayestools_priors$sigma
+  inherits(mu_prior, "prior") && .is_proper_prior_for_sampling(mu_prior) &&
+    ((inherits(sigma_prior, "prior") && .is_proper_prior_for_sampling(sigma_prior)) ||
+     (inherits(prior, "PriorSemiConjugateSigma") && prior$alpha0 > 0 && prior$beta0 > 0))
 }
 
 .draw_independent_normal_prior <- function(prior, n_samples) {
-  mu_prior <- prior$bayestools_priors$mu
+  mu <- BayesTools::rng(prior$bayestools_priors$mu, n_samples)
   sigma_prior <- prior$bayestools_priors$sigma
-  if (!inherits(mu_prior, "prior") || !.is_proper_prior_for_sampling(mu_prior))
-    return(NULL)
-
-  draw_sigma <- if (inherits(sigma_prior, "prior") && .is_proper_prior_for_sampling(sigma_prior)) {
-    function() BayesTools::rng(sigma_prior, n_samples)
-  } else if (inherits(prior, "PriorSemiConjugateSigma") && prior$alpha0 > 0 && prior$beta0 > 0) {
-    function() sqrt(1 / stats::rgamma(n_samples, shape = prior$alpha0, rate = prior$beta0))
+  if (inherits(sigma_prior, "prior")) {
+    lower <- max(0, sigma_prior$truncation$lower)
+    if (sigma_prior$truncation$upper <= lower)
+      stop("The prior for sigma must have positive support.", call. = FALSE)
+    sigma_prior$truncation$lower <- lower
+    sig <- BayesTools::rng(sigma_prior, n_samples)
+    if (any(!is.finite(sig) | sig <= 0))
+      stop("Could not draw finite positive values from the prior for sigma.", call. = FALSE)
   } else {
-    return(NULL)
+    sig <- sqrt(1 / stats::rgamma(n_samples, shape = prior$alpha0, rate = prior$beta0))
   }
 
-  list(mu = BayesTools::rng(mu_prior, n_samples), sig = draw_sigma())
+  list(mu = mu, sig = sig)
 }
 
 samples_to_percentiles          <- function(samples, sigma) {
@@ -347,22 +350,27 @@ samples_to_posterior_predictives.t      <- function(samples) {
 }
 
 .samples_to_ppm <- function(samples, LSL, USL) {
-  if (inherits(samples, "normal")) {
-    return(.ppm_normal(samples$mu, samples$sigma, LSL, USL))
-  }
+  UseMethod(".samples_to_ppm")
+}
 
-  if (inherits(samples, "t")) {
-    return(with(samples, 1e6 * pmin(
-      stats::pt((LSL - mu) / scale, df = nu) +
-        stats::pt((mu - USL) / scale, df = nu),
-      1
-    )))
-  }
+#' @export
+.samples_to_ppm.normal <- function(samples, LSL, USL) {
+  .ppm_normal(samples$mu, samples$sigma, LSL, USL)
+}
 
-  vapply(seq_len(.metric_sample_draw_count(samples)), function(i) {
-    predictive <- samples_to_posterior_predictives(.replicate_sample_draw(samples, i, 2048L))
-    1e6 * mean(predictive < LSL | predictive > USL)
-  }, numeric(1))
+#' @export
+.samples_to_ppm.t <- function(samples, LSL, USL) {
+  with(samples, 1e6 * pmin(
+    stats::pt((LSL - mu) / scale, df = nu) +
+      stats::pt((mu - USL) / scale, df = nu),
+    1
+  ))
+}
+
+#' @export
+.samples_to_ppm.default <- function(samples, LSL, USL) {
+  stop("The distribution '", class(samples)[1L], "' must supply a tail calculation for PPM.",
+       call. = FALSE)
 }
 
 .capability_metrics_from_percentiles <- function(percentiles, E_abs_dev,
