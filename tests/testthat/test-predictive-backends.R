@@ -34,11 +34,11 @@ test_that("extract_predictive_samples: integration and MCMC posterior predictive
 
   fit_int  <- bpc(x, LSL = 2, target = 8, USL = 14, method = "integration")
   fit_mcmc <- bpc(x, LSL = 2, target = 8, USL = 14,
-                  method = "mcmc", prior = "Jeffreys",
-                  chains = 1, iter = 1500, warmup = 500,
+                  method = "mcmc",
+                  chains = 1, iter = 11000, warmup = 1000,
                   silent = TRUE, seed = 3)
 
-  s_int  <- extract_predictive_samples(fit_int,  n_samples = 5000L)
+  s_int  <- extract_predictive_samples(fit_int,  n_samples = 20000L)
   s_mcmc <- extract_predictive_samples(fit_mcmc)
 
   expect_predictive_samples_close(

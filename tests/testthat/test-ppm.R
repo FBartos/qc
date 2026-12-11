@@ -167,13 +167,20 @@ test_that("ordinary PPM density and its plotted line preserve continuous mass", 
   expect_lte(area(line$x, line$y), continuous_mass + 1e-10)
 })
 
-test_that("PPM HPD extraction includes a unit atom at zero", {
-  fit <- qc::bpc(rep(c(-1, 0, 1), length.out = 100), LSL = -100, target = 0,
-                 USL = 100, prior = "Jeffreys", method = "integration")
-  expect_equal(fit$integration_result$results$PPM$mass_nonpositive, 1)
-  for (level in c(.5, .95, 1)) {
-    stats <- qc::extract_capability_statistics(fit, "PPM", ci = "HPD", ci_level = level)
-    expect_equal(c(stats$lower, stats$upper), c(0, 0))
+test_that("PPM HPD extraction distinguishes exact and near-unit mass at zero", {
+  for (tail_mass in c(0, .Machine$double.eps)) {
+    survival <- function(ppm) ifelse(ppm < 0, 1, ifelse(ppm < 1e6, tail_mass, 0))
+    moments <- list(mean = 1e6 * tail_mass, sd = 1e6 * sqrt(tail_mass * (1 - tail_mass)))
+    entry <- qc:::.analyze_ppm_distribution(survival, moments, 193L, NULL)
+    expect_identical(entry$mass_nonpositive, 1 - tail_mass)
+    metrics <- structure(list(PPM = entry$stats), class = "capability_metrics",
+                         method = "integration", results = list(PPM = entry))
+
+    for (level in c(.5, .95, 1)) {
+      stats <- qc::extract_capability_statistics(metrics, "PPM", ci = "HPD", ci_level = level)
+      upper <- if (level == 1 && tail_mass > 0) 1e6 else 0
+      expect_equal(c(stats$lower, stats$upper), c(0, upper))
+    }
   }
 })
 

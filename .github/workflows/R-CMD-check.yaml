@@ -27,6 +27,7 @@ jobs:
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       JAGS_VERSION: '5.0.2'
+      QC_RUN_SLOW_TESTS: 'true'
       R_KEEP_PKG_SOURCE: 'yes'
 
     steps:
