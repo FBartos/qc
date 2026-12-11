@@ -14,86 +14,21 @@
 #'     \item{density}{Numeric vector of density values}
 #'     \item{metric}{Factor indicating the metric name}
 #'   }
+#' For distributions with discrete mass, the `atoms` attribute contains its
+#' location, probability mass and metric. Those points are excluded from the
+#' continuous density.
 #' @export
-extract_density_data <- function(obj, ...) {
-  UseMethod("extract_density_data")
-}
-
-#' @rdname extract_density_data
-#' @export
-extract_density_data.bpc <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  .extract_density_data(obj, what)
-}
-
-#' @rdname extract_density_data
-#' @export
-extract_density_data.pc <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  .extract_density_data(obj, what)
-}
-
-#' @rdname extract_density_data
-#' @export
-extract_density_data.bpc_summary <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  .extract_density_data(obj, what)
-}
-
-#' @rdname extract_density_data
-#' @export
-extract_density_data.pc_summary <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  .extract_density_data(obj, what)
-}
-
-#' @rdname extract_density_data
-#' @export
-extract_density_data.qc_integration_result <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  .extract_density_data(obj, what)
-}
-
-#' @rdname extract_density_data
-#' @export
-extract_density_data.capability_metrics <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
-  .extract_density_data(obj, what)
-}
-
-.extract_density_data <- function(obj, what) {
+extract_density_data <- function(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...) {
   what <- .qc_match_metrics(what)
   distributions <- .as_qc_metric_distributions(obj, what = what)
 
-  vctrs::vec_rbind(!!!lapply(distributions, function(dist) {
+  frames <- lapply(distributions, function(dist) {
     .qc_metric_distribution_density_data(dist, levels = what)
-  }))
-}
-
-#' Extract density data from raw samples
-#' @param samples Numeric sample vector
-#' @param metric Metric name
-#' @param levels Factor levels for metric column
-#' @return A tibble with columns: x, density, metric
-#' @keywords internal
-.extract_density_from_samples <- function(samples, metric, levels) {
-  samples <- samples[is.finite(samples)]
-
-  if (length(samples) < 2L) {
-    stop("Cannot extract density for metric '", metric, "': ",
-         "need at least two finite sample values.")
-  }
-
-  density_estimate <- stats::density(samples)
-
-  tibble::tibble(
-    x = density_estimate$x,
-    density = density_estimate$y,
-    metric = factor(metric, levels = levels)
-  )
-}
-
-#' Extract density data from integration results
-#' @param integration_result Integration result object containing results list
-#' @param what Character vector of metrics to extract
-#' @return A tibble with columns: x, density, metric
-#' @keywords internal
-.extract_density_integration <- function(integration_result, what) {
-  extract_density_data(integration_result, what = what)
+  })
+  density <- vctrs::vec_rbind(!!!frames)
+  atoms <- vctrs::vec_rbind(!!!lapply(frames, attr, which = "atoms"))
+  if (nrow(atoms)) attr(density, "atoms") <- atoms
+  density
 }
 
 #' Extract point estimates for capability metrics
@@ -787,11 +722,18 @@ plot_density.capability_metrics <- function(
 
   # Extract density data
   dfDensity <- extract_density_data(obj, what = what)
+  atoms <- attr(dfDensity, "atoms")
+  if (!is.null(atoms)) atoms$type <- "posterior"
   dfDensity$type <- "posterior"
 
   # Extract prior density independently of process region shading
   if (!is.null(priorSummaryObject)) {
     dfDensityPrior <- extract_density_data(priorSummaryObject, what = what)
+    prior_atoms <- attr(dfDensityPrior, "atoms")
+    if (!is.null(prior_atoms)) {
+      prior_atoms$type <- "prior"
+      atoms <- vctrs::vec_rbind(atoms, prior_atoms)
+    }
     dfDensityPrior$type <- "prior"
     dfDensity <- vctrs::vec_rbind(dfDensity, dfDensityPrior)
   }
@@ -825,7 +767,7 @@ plot_density.capability_metrics <- function(
   )
 
   # Build plot using single skeleton
-  build_density_plot(
+  plot <- build_density_plot(
     dfLines = dfLines,
     dfPoints = dfPoints,
     ci_data = ci_data,
@@ -851,6 +793,12 @@ plot_density.capability_metrics <- function(
     region_alpha = region_alpha,
     show_cutoff_lines = show_cutoff_lines
   )
+  if (!is.null(atoms)) {
+    mapping <- if (is.null(priorSummaryObject)) ggplot2::aes(xintercept = x, colour = metric) else
+      ggplot2::aes(xintercept = x, colour = metric, linetype = type)
+    plot <- plot + ggplot2::geom_vline(data = atoms, mapping = mapping, show.legend = FALSE)
+  }
+  plot
 }
 
 #' @export

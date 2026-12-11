@@ -60,7 +60,8 @@ test_that("integration density helpers honor explicit cell geometry and tail mas
       area = entry$area,
       entry = entry
     ),
-    c(0.2, 0.4)
+    c(0, 0.3785714286),
+    tolerance = 1e-10
   )
 
   breaks <- c(-Inf, 0, 0.5, 1.5, Inf)
@@ -136,9 +137,19 @@ test_that("integration density helpers interpolate unrepresented tail mass", {
       area = entry$area,
       entry = entry
     ),
-    c(0.2, 2.0714285714),
+    c(0, 2.0714285714),
     tolerance = 1e-10
   )
+})
+
+test_that("grid HPD finds a shortest contiguous interval across separated modes", {
+  grid <- data.frame(x = c(.5, 11), x_left = c(0, 10), x_right = c(1, 12),
+                     density = c(.45, .275), mass = c(.45, .55))
+  entry <- list(grid = grid, area = 1)
+  hpd <- qc:::.integration_hdi_from_density(grid, grid$density, .5, entry = entry)
+  expect_gte(hpd[1], 10)
+  expect_equal(diff(hpd), 0.5 / .275)
+  expect_equal(qc:::.integration_interval_probs_from_grid(entry, hpd, normalize = FALSE), .5)
 })
 
 test_that("integration interval probability helper covers degenerate and sample-backed entries", {
@@ -324,7 +335,8 @@ test_that("integration interval extraction honors ci_level for sample and densit
   )
   expect_equal(
     qc:::.integration_interval_from_entry(density_entry, ci = "HPD", ci_level = 0.50),
-    c(0.2, 0.4)
+    c(0, 0.3785714286),
+    tolerance = 1e-10
   )
 })
 

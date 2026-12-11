@@ -13,57 +13,91 @@ extract_ppm_log_density <- function(obj, floor = 1e-6) {
     stop("`floor` must be greater than zero and below one million PPM.", call. = FALSE)
 
   dist <- .coerce_qc_metric_distributions(obj, what = "PPM")[[1L]]
-  samples <- dist$samples
-  if (is.null(samples)) samples <- dist$entry$samples
-  point <- dist$entry$degenerate$value
-  atoms <- data.frame(x = numeric(), mass = numeric())
+  samples <- dist$samples %||% dist$entry$samples
+  if (!is.null(samples))
+    return(.ppm_sample_density(samples, floor))
 
+  point <- dist$entry$degenerate$value
   if (!is.null(point)) {
     atoms <- data.frame(x = log10(max(point, floor)), mass = 1)
-    data <- data.frame(x = rep(atoms$x, 2L) + c(-1, 1), density = 0)
-  } else if (!is.null(samples)) {
-    floor_mass <- mean(samples <= floor)
-    if (floor_mass > 0) atoms <- data.frame(x = log10(floor), mass = floor_mass)
-    log_samples <- log10(samples[samples > floor])
-    if (length(log_samples) < 2L || diff(range(log_samples)) == 0) {
-      if (length(log_samples))
-        atoms <- rbind(atoms, data.frame(x = log_samples[1L], mass = 1 - floor_mass))
-      data <- data.frame(x = c(min(atoms$x) - 1, max(atoms$x) + 1), density = 0)
-    } else {
-      bw <- stats::bw.nrd0(log_samples)
-      density <- stats::density(log_samples, bw = bw, from = max(log10(floor), min(log_samples) - 3 * bw),
-                               to = min(6, max(log_samples) + 3 * bw))
-      area <- sum(diff(density$x) * (head(density$y, -1L) + tail(density$y, -1L)) / 2)
-      data <- data.frame(x = density$x, density = density$y * (1 - floor_mass) / area)
-    }
-  } else {
-    entry <- dist$entry
-    grid <- entry$grid
-    edges <- c(floor, grid$x_right[grid$x_right > floor & grid$x_right < 1e6], 1e6)
-    if (!is.null(grid$mass)) {
-      masses <- grid$mass[grid$x_right > floor]
-      floor_mass <- .qc_metric_distribution_interval_probs(dist, c(-Inf, floor, Inf))[1L]
-      masses[1L] <- pmin(masses[1L], pmax(0, 1 - floor_mass - sum(masses[-1L])))
-      floor_mass <- 1 - sum(masses)
-    } else {
-      probs <- .qc_metric_distribution_interval_probs(dist, c(-Inf, head(edges, -1L), Inf))
-      floor_mass <- probs[1L]
-      masses <- probs[-1L]
-    }
-    if (floor_mass > 0) atoms <- data.frame(x = log10(floor), mass = floor_mass)
-
-    # Repeated edges give each bin its full mass when the curve is drawn with lines.
-    log_edges <- log10(edges)
-    widths <- diff(log_edges)
-    collapsed <- widths == 0 & masses > 0
-    if (any(collapsed))
-      atoms <- rbind(atoms, data.frame(x = tail(log_edges, -1L)[collapsed], mass = masses[collapsed]))
-    density <- masses[widths > 0] / widths[widths > 0]
-    data <- data.frame(
-      x = as.vector(rbind(head(log_edges, -1L)[widths > 0], tail(log_edges, -1L)[widths > 0])),
-      density = rep(density, each = 2L)
-    )
+    return(list(data = .ppm_empty_density(atoms, logarithmic = TRUE), atoms = atoms))
   }
 
-  list(data = data, atoms = atoms)
+  .ppm_grid_density(dist$entry, floor)
+}
+
+.ppm_grid_density <- function(entry, floor = NULL) {
+  grid <- entry$grid
+  info <- .integration_density_grid_info(entry = entry, x = grid, density = grid$density,
+                                         area = entry$area %||% 1)
+  cells <- .integration_grid_cells(info)
+  if (is.null(floor)) {
+    parts <- .mass_cell_density(cells$left, cells$right, cells$mass)
+  } else {
+    width <- cells$right - cells$left
+    fraction_below <- ifelse(width > 0, pmin(1, pmax(0, (floor - cells$left) / width)),
+                              cells$right <= floor)
+    parts <- .mass_cell_density(log10(pmax(cells$left, floor)), log10(pmax(cells$right, floor)),
+                                cells$mass * (1 - fraction_below))
+    floor_mass <- sum(cells$mass * fraction_below)
+    if (floor_mass > 0)
+      parts$atoms <- rbind(data.frame(x = log10(floor), mass = floor_mass), parts$atoms)
+  }
+  if (!nrow(parts$data))
+    parts$data <- .ppm_empty_density(parts$atoms, logarithmic = !is.null(floor))
+  parts
+}
+
+.mass_cell_density <- function(left, right, mass) {
+  continuous <- right > left
+  atoms <- !continuous & mass > 0
+  cells <- data.frame(left = left[continuous], right = right[continuous], mass = mass[continuous])
+  if (nrow(cells) >= 2L) {
+    before <- head(cells$right, -1L)
+    after <- tail(cells$left, -1L)
+    gap <- before < after
+    cells <- rbind(cells, data.frame(left = before[gap], right = after[gap], mass = rep(0, sum(gap))))
+    cells <- cells[order(cells$left), , drop = FALSE]
+  }
+  list(
+    data = data.frame(
+      x = as.numeric(rbind(cells$left, cells$right)),
+      density = rep(pmin(cells$mass / (cells$right - cells$left), .Machine$double.xmax), each = 2L)
+    ),
+    atoms = data.frame(x = right[atoms], mass = mass[atoms])
+  )
+}
+
+.ppm_empty_density <- function(atoms, logarithmic) {
+  x <- if (logarithmic) c(min(atoms$x) - 1, max(atoms$x) + 1) else c(0, 1e6)
+  data.frame(x = x, density = 0)
+}
+
+.ppm_sample_density <- function(samples, floor = NULL) {
+  samples <- samples[is.finite(samples)]
+  if (!length(samples)) stop("Cannot estimate a density: no finite PPM values.")
+
+  logarithmic <- !is.null(floor)
+  lower <- floor %||% 0
+  upper <- 1e6
+  transform <- if (logarithmic) log10 else identity
+  values <- pmax(samples, lower)
+  is_atom <- values == lower | values == upper
+  continuous <- unique(values[!is_atom])
+  if (length(continuous) == 1L) is_atom[] <- TRUE
+  atom_values <- sort(unique(values[is_atom]))
+  atoms <- data.frame(x = transform(atom_values),
+                      mass = tabulate(match(values[is_atom], atom_values), length(atom_values)) / length(values))
+
+  if (all(is_atom)) return(list(data = .ppm_empty_density(atoms, logarithmic), atoms = atoms))
+
+  continuous <- transform(values[!is_atom])
+  limits <- transform(c(lower, upper))
+  bw <- stats::bw.nrd0(continuous)
+  kernel <- if (logarithmic) continuous else c(continuous, 2 * limits[1L] - continuous,
+                                                        2 * limits[2L] - continuous)
+  density <- stats::density(kernel, bw = bw, from = max(limits[1L], min(continuous) - 3 * bw),
+                            to = min(limits[2L], max(continuous) + 3 * bw))
+  area <- sum(diff(density$x) * (head(density$y, -1L) + tail(density$y, -1L)) / 2)
+  list(data = data.frame(x = density$x, density = density$y * (mean(!is_atom) / area)), atoms = atoms)
 }

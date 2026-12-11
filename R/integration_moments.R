@@ -200,21 +200,51 @@ compute_metric_moments.PriorConjugate <- function(data, LSL, USL, prior,
   stop("Unknown metric: ", metric)
 }
 
-#' Moments of Cpm or Cpc by tensor quadrature over (log(sigma), z)
+.conjugate_ppm_variance <- function(lower, upper, df, rho, mean) {
+  joint_tail <- function(t) {
+    scale <- sqrt((df + t^2) * (1 - rho^2) / (df + 1))
+    stats::dt(t, df) * (stats::pt((lower - rho * t) / scale, df + 1) +
+                        stats::pt((rho * t - upper) / scale, df + 1))
+  }
+  below <- stats::integrate(joint_tail, -Inf, lower, rel.tol = 1e-8, abs.tol = 0,
+                            stop.on.error = FALSE)
+  above <- stats::integrate(joint_tail, upper, Inf, rel.tol = 1e-8, abs.tol = 0,
+                            stop.on.error = FALSE)
+  if (below$message != "OK" || above$message != "OK") return(NULL)
+
+  second_moment <- below$value + above$value
+  variance <- second_moment - mean^2
+  # Use centered quadrature when subtracting nearly equal moments would lose precision.
+  if (!is.finite(variance) || variance <= 1e-5 * second_moment) return(NULL)
+  variance * 1e12
+}
+
+#' Moments of Cpm, Cpc or PPM under a conjugate posterior
 #'
 #' With z = sqrt(k_n) * (mu - mu_n) / sigma, the posterior factorizes into a
-#' log-gamma density for log(sigma) and a standard normal for z. Both metrics
-#' peak on a ridge at mu = target that narrows with sqrt(k_n) on the z scale,
-#' so the z nodes are clustered at the ridge for every sigma node.
+#' log-gamma density for log(sigma) and a standard normal for z. Cpm and Cpc
+#' peak on a ridge at mu = target, so the z nodes are clustered there for
+#' each sigma node. PPM uses conditional Student-t integration for its second
+#' moment, with centered quadrature when the variance is very small.
 #' @keywords internal
 .conjugate_smooth_metric_moments <- function(mu_n, k_n, alpha_n, beta_n,
                                              LSL, USL, target, metric,
                                              sigma_level = 3,
                                              tail_prob = 1e-14,
                                              z_limit = 9) {
-  rule <- .composite_gauss_legendre_unit(4L, 10L)
-
   df <- 2 * alpha_n
+  if (metric == "PPM") {
+    predictive_scale <- sqrt((beta_n / alpha_n) * (1 + 1 / k_n))
+    lower <- (LSL - mu_n) / predictive_scale
+    upper <- (USL - mu_n) / predictive_scale
+    mean_probability <- stats::pt(lower, df) + stats::pt(-upper, df)
+    predictive_mean <- 1e6 * mean_probability
+    variance <- .conjugate_ppm_variance(lower, upper, df, 1 / (k_n + 1), mean_probability)
+    if (!is.null(variance)) return(list(mean = predictive_mean, sd = sqrt(variance)))
+    target <- LSL + (USL - LSL) / 2
+  }
+
+  rule <- .composite_gauss_legendre_unit(4L, 10L)
   y_lower <- max(stats::qchisq(tail_prob, df = df), .Machine$double.xmin)
   y_upper <- stats::qchisq(tail_prob, df = df, lower.tail = FALSE)
   t_mode <- 0.5 * (log(beta_n) - log(alpha_n))
@@ -230,8 +260,8 @@ compute_metric_moments.PriorConjugate <- function(data, LSL, USL, prior,
   # prior the cut at y_lower can leave out much of the sigma mass, where both
   # metrics are close to zero.
   t <- t_mode + c(-t_below$offsets, t_above$offsets)
-  log_sigma_density <- -df * t - beta_n * exp(-2 * t) -
-    (lgamma(alpha_n) - log(2) - alpha_n * log(beta_n))
+  log_y <- log(beta_n) - 2 * t
+  log_sigma_density <- stats::dgamma(exp(log_y), shape = alpha_n, log = TRUE) + log(2) + log_y
   sigma_weights <- c(t_below$weights, t_above$weights) * exp(log_sigma_density)
   sigma <- exp(t)
 
@@ -253,11 +283,6 @@ compute_metric_moments.PriorConjugate <- function(data, LSL, USL, prior,
   weights <- as.vector(z_weights) * rep(sigma_weights, each = nrow(z))
 
   if (metric == "PPM") {
-    predictive_scale <- sqrt((beta_n / alpha_n) * (1 + 1 / k_n))
-    predictive_mean <- 1e6 * (
-      stats::pt((LSL - mu_n) / predictive_scale, df = df) +
-        stats::pt((mu_n - USL) / predictive_scale, df = df)
-    )
     return(list(mean = predictive_mean,
                 sd = sqrt(sum(weights * (values - predictive_mean)^2))))
   }

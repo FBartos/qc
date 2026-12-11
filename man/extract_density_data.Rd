@@ -2,58 +2,16 @@
 % Please edit documentation in R/plot_density.R
 \name{extract_density_data}
 \alias{extract_density_data}
-\alias{extract_density_data.bpc}
-\alias{extract_density_data.pc}
-\alias{extract_density_data.bpc_summary}
-\alias{extract_density_data.pc_summary}
-\alias{extract_density_data.qc_integration_result}
-\alias{extract_density_data.capability_metrics}
 \title{Extract density data for capability metrics}
 \usage{
-extract_density_data(obj, ...)
-
-\method{extract_density_data}{bpc}(
-  obj,
-  what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"),
-  ...
-)
-
-\method{extract_density_data}{pc}(
-  obj,
-  what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"),
-  ...
-)
-
-\method{extract_density_data}{bpc_summary}(
-  obj,
-  what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"),
-  ...
-)
-
-\method{extract_density_data}{pc_summary}(
-  obj,
-  what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"),
-  ...
-)
-
-\method{extract_density_data}{qc_integration_result}(
-  obj,
-  what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"),
-  ...
-)
-
-\method{extract_density_data}{capability_metrics}(
-  obj,
-  what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"),
-  ...
-)
+extract_density_data(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...)
 }
 \arguments{
 \item{obj}{An object of class \code{bpc}, \code{bpc_summary}, \code{pc}, \code{pc_summary}, \code{capability_metrics}, or \code{qc_integration_result}}
 
-\item{...}{Additional arguments (currently unused)}
-
 \item{what}{Character vector of metrics to extract. The default is the six capability indices. Request "PPM" explicitly to extract the nonconformity rate.}
+
+\item{...}{Additional arguments (currently unused)}
 }
 \value{
 A tibble with columns:
@@ -62,6 +20,9 @@ A tibble with columns:
 \item{density}{Numeric vector of density values}
 \item{metric}{Factor indicating the metric name}
 }
+For distributions with discrete mass, the \code{atoms} attribute contains its
+location, probability mass and metric. Those points are excluded from the
+continuous density.
 }
 \description{
 Extracts density data as a tibble for visualization or testing purposes.

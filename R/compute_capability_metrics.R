@@ -341,12 +341,10 @@ samples_to_posterior_predictives.t      <- function(samples) {
 }
 
 .ppm_normal <- function(mu, sigma, LSL, USL) {
-  lower <- stats::pnorm((LSL - mu) / sigma)
-  upper <- stats::pnorm((mu - USL) / sigma)
-  at_limit <- sigma == 0 & mu %in% c(LSL, USL)
-  lower[at_limit & mu == LSL] <- 0
-  upper[at_limit & mu == USL] <- 0
-  1e6 * pmin(lower + upper, 1)
+  p <- stats::pnorm((LSL - mu) / sigma) +
+    stats::pnorm((mu - USL) / sigma)
+  p[sigma == 0 & mu %in% c(LSL, USL)] <- 0
+  1e6 * pmin(p, 1)
 }
 
 .samples_to_ppm <- function(samples, LSL, USL) {

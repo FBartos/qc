@@ -4,7 +4,8 @@
 #' @param what Character vector of capability metrics.
 #' @param point_estimate Optional point estimate: `"none"`, `"mean"`,
 #'   `"median"`, or `"mode"`.
-#' @param ci Interval type: `"none"`, `"central"`, `"HPD"`, or `"custom"`.
+#' @param ci Interval type: `"none"`, `"central"`, `"HPD"` (shortest contiguous
+#'   credible interval), or `"custom"`.
 #' @param ci_level Probability mass for a central or HPD credible interval.
 #' @param ci_custom_left,ci_custom_right Inclusive bounds for a custom interval.
 #' @return A data frame with one row per metric and columns `metric`, `mean`,

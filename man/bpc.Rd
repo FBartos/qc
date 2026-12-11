@@ -87,6 +87,13 @@ Use \code{prior_independent()} for custom parameter-wise priors, or
 \code{prior_semi_conjugate()} for joint priors on the mean and standard
 deviation. With MCMC, joint priors defined by R log-density functions need
 their \code{bayestools_priors}.
+For constant observations at a specification limit, the integrated PPM
+posterior uses the limit as the process standard deviation approaches zero.
+If \eqn{k_n} is the posterior mean precision parameter, the limiting PPM
+divided by one million has the distribution \eqn{\Phi(Z/\sqrt{k_n})},
+with \eqn{Z} standard normal. Its mean is 500,000 PPM. At exactly zero
+standard deviation the process and posterior predictive observations are
+on the specification limit, which is treated as conforming.
 }
 \examples{
 data("pistonrings", package = "qc")

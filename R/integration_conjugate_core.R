@@ -300,11 +300,13 @@
   hdi <- .degenerate_metric_interval(dist, "HPD", 0.95)
   median_val <- .degenerate_metric_quantiles(dist, 0.5)
 
+  ppm_point <- metric == "PPM" && dist$type == "point"
+  grid <- if (ppm_point) data.frame(x = c(0, 1e6), density = 0) else
+    .degenerate_metric_grid(dist, n_grid, metric_can_be_negative = metric_can_be_negative)
   list(
     metric = metric,
-    grid = .degenerate_metric_grid(dist, n_grid,
-                                   metric_can_be_negative = metric_can_be_negative),
-    area = if (dist$type %in% c("point", "normal")) 1 else 0,
+    grid = grid,
+    area = if (!ppm_point && dist$type %in% c("point", "normal")) 1 else 0,
     stats = c(Mean = moments$mean, Median = median_val, SD = moments$sd,
               Q2.5 = central[1], Q97.5 = central[2],
               HDI_Lo = hdi[1], HDI_Hi = hdi[2]),

@@ -33,6 +33,9 @@
     stop("A metric distribution requires samples, an integration entry, or stats.")
   }
 
+  if (!is.null(samples))
+    samples <- samples[!is.na(samples)]
+
   if (is.null(stats) && !is.null(entry) && is.list(entry) && !is.null(entry$stats)) {
     stats <- entry$stats
   }
@@ -90,38 +93,11 @@
 }
 
 .as_qc_metric_distributions.bpc <- function(obj, what = .qc_metric_names(), ...) {
-  metrics <- obj$metrics
-  if ("PPM" %in% what && !"PPM" %in% names(metrics))
-    metrics <- .bpc_query_metrics(obj)$metrics
-  .as_qc_metric_distributions(metrics, what = what, ...)
+  .as_qc_metric_distributions(obj$metrics, what = what, ...)
 }
 
 .as_qc_metric_distributions.bpc_summary <- function(obj, what = .qc_metric_names(), ...) {
-  metrics <- obj$metrics
-  ir <- obj$integration_result
-  if (!"PPM" %in% what || "PPM" %in% names(metrics) ||
-      is.null(ir$prior) || is.null(ir$cached_state))
-    return(.as_qc_metric_distributions(metrics, what = what, ...))
-
-  limits <- .qc_metrics_limits(metrics)
-  sigma <- ir$sigma %||% attr(metrics, "sigma") %||% 3
-  context <- .new_qc_metric_context(
-    prior = ir$prior, cached_state = ir$cached_state,
-    LSL = limits$LSL, USL = limits$USL, target = limits$target, sigma_level = sigma
-  )
-  mc_samples <- .integration_prior_draws(ir$prior, ir$cached_state)
-  entry <- analyze_capability_integration(
-    n_grid = 193L, mc_samples = mc_samples,
-    request = .new_qc_integration_request(
-      data = numeric(0), LSL = limits$LSL, USL = limits$USL, target = limits$target,
-      prior = ir$prior, cached_state = ir$cached_state, sigma_level = sigma, metric = "PPM"
-    )
-  )
-
-  other <- setdiff(what, "PPM")
-  distributions <- if (length(other)) .as_qc_metric_distributions(metrics, what = other, ...) else list()
-  distributions$PPM <- .new_qc_metric_distribution("PPM", entry = entry, context = context)
-  distributions[what]
+  .as_qc_metric_distributions(obj$metrics, what = what, ...)
 }
 
 .pc_distribution_metrics <- function(obj,
@@ -139,10 +115,7 @@
 }
 
 .as_qc_metric_distributions.pc <- function(obj, what = .qc_metric_names(), ...) {
-  metrics <- .pc_distribution_metrics(obj)
-  if ("PPM" %in% what && !"PPM" %in% names(metrics))
-    metrics <- .pc_query_metrics(obj)$metrics_boot
-  .as_qc_metric_distributions(metrics, what = what, ...)
+  .as_qc_metric_distributions(.pc_distribution_metrics(obj), what = what, ...)
 }
 
 .as_qc_metric_distributions.pc_summary <- function(obj, what = .qc_metric_names(), ...) {
@@ -223,21 +196,14 @@
 .density_frame_from_samples <- function(samples, metric = NULL) {
   samples <- samples[is.finite(samples)]
 
-  if (length(samples) < 2L) {
-    stop("Cannot estimate a density: need at least two finite sample values.")
-  }
-
   if (identical(metric, "PPM")) {
-    bw <- stats::bw.nrd0(samples)
-    reflected <- c(samples, -samples, 2e6 - samples)
-    density_estimate <- stats::density(reflected, bw = bw,
-      from = max(0, min(samples) - 3 * bw), to = min(1e6, max(samples) + 3 * bw))
-    y <- density_estimate$y
-    area <- sum(diff(density_estimate$x) * (head(y, -1L) + tail(y, -1L)) / 2)
-    density_estimate$y <- y / area
-  } else {
-    density_estimate <- stats::density(samples)
+    parts <- .ppm_sample_density(samples)
+    return(structure(parts$data, atoms = parts$atoms))
   }
+  if (length(samples) < 2L)
+    stop("Cannot estimate a density: need at least two finite sample values.")
+
+  density_estimate <- stats::density(samples)
   tibble::tibble(
     x = density_estimate$x,
     density = density_estimate$y
@@ -245,18 +211,22 @@
 }
 
 .density_frame_from_entry <- function(entry) {
+  if (identical(entry$metric, "PPM")) {
+    if (identical(entry$degenerate$type, "point")) {
+      atoms <- data.frame(x = entry$degenerate$value, mass = 1)
+      return(structure(.ppm_empty_density(atoms, logarithmic = FALSE), atoms = atoms))
+    }
+    if (!is.null(entry$grid$mass)) {
+      parts <- .ppm_grid_density(entry)
+      return(structure(parts$data, atoms = parts$atoms))
+    }
+  }
+
   if (is.list(entry) && !is.null(entry$grid)) {
     grid <- entry$grid
 
     if (is.null(grid$x) || is.null(grid$density)) {
       stop("Integration grids must contain both 'x' and 'density' columns.")
-    }
-
-    if (identical(entry$metric, "PPM") && !is.null(grid$mass)) {
-      return(tibble::tibble(
-        x = as.vector(rbind(grid$x_left, grid$x_right)),
-        density = rep(grid$density, each = 2L)
-      ))
     }
 
     return(tibble::tibble(
@@ -279,17 +249,22 @@
     .density_frame_from_entry(dist$entry)
   }
 
-  tibble::tibble(
-    x = df$x,
-    density = df$density,
-    metric = factor(dist$metric, levels = levels)
-  )
+  out <- tibble::tibble(x = df$x, density = df$density, metric = factor(dist$metric, levels = levels))
+  atoms <- attr(df, "atoms")
+  if (!is.null(atoms) && nrow(atoms)) {
+    atoms$metric <- factor(dist$metric, levels = levels)
+    attr(out, "atoms") <- atoms
+  }
+  out
 }
 
 .sample_metric_interval <- function(samples, ci, ci_level,
                                      ci_custom_left = NULL,
                                      ci_custom_right = NULL,
                                      bf_support = NULL) {
+  if (ci %in% c("central", "HPD") && length(samples) < 2L)
+    return(rep(if (length(samples)) samples[1L] else NA_real_, 2L))
+
   h <- (1 - ci_level) / 2
 
   switch(ci,
@@ -335,6 +310,13 @@
                                                    density_frame = NULL) {
   if (point_estimate == "none") {
     return(NULL)
+  }
+
+  if (dist$metric == "PPM" && point_estimate == "mode") {
+    if (is.null(attr(density_frame, "atoms")))
+      density_frame <- .qc_metric_distribution_density_data(dist)
+    atoms <- attr(density_frame, "atoms")
+    if (!is.null(atoms) && nrow(atoms)) return(atoms$x[which.max(atoms$mass)])
   }
 
   if (is.null(dist$samples)) {
@@ -424,7 +406,6 @@
 
 .qc_metric_distribution_interval_probs <- function(dist, interval_breaks, right = TRUE) {
   interval_breaks <- .integration_validate_interval_breaks(interval_breaks)
-  if (identical(interval_breaks, c(-Inf, Inf))) return(1)
 
   entry <- dist$entry
   samples <- dist$samples %||% entry$samples %||% entry$degenerate$value
@@ -432,9 +413,18 @@
     return(.integration_interval_probs_from_samples(samples, interval_breaks, right = right))
 
   if (dist$metric == "PPM" && !is.null(entry$grid$mass)) {
-    request <- .qc_metric_distribution_request(dist)
-    if (!is.null(request)) {
-      survival <- .integration_make_solver(request = request)(interval_breaks)
+    grid <- entry$grid
+    index <- match(interval_breaks, c(grid$x_left, tail(grid$x_right, 1)))
+    survival <- c(rev(cumsum(rev(grid$mass))), 0)[index]
+    survival[interval_breaks < 0] <- 1
+    survival[interval_breaks >= 1e6] <- 0
+    unknown <- is.na(survival)
+    if (any(unknown)) {
+      request <- .qc_metric_distribution_request(dist)
+      if (!is.null(request))
+        survival[unknown] <- .integration_make_solver(request = request)(interval_breaks[unknown])
+    }
+    if (!anyNA(survival)) {
       zero <- interval_breaks == 0
       if (right) zero[-1L] <- FALSE else zero[length(zero)] <- FALSE
       survival[zero] <- 1
@@ -442,17 +432,10 @@
     }
   }
 
-  direct_probs <- .integration_direct_interval_probs(entry, interval_breaks, normalize = FALSE)
-  if (!is.null(direct_probs)) {
-    if (!right && dist$metric == "PPM" && (entry$mass_nonpositive %||% 0) > 0) {
-      zero <- match(0, interval_breaks)
-      if (!is.na(zero) && zero > 1L && zero < length(interval_breaks)) {
-        direct_probs[zero - 1L] <- direct_probs[zero - 1L] - entry$mass_nonpositive
-        direct_probs[zero] <- direct_probs[zero] + entry$mass_nonpositive
-      }
-    }
-    return(direct_probs)
-  }
+  if (identical(interval_breaks, c(-Inf, Inf))) return(1)
+
+  direct_probs <- .integration_direct_interval_probs(entry, interval_breaks, normalize = FALSE, right = right)
+  if (!is.null(direct_probs)) return(direct_probs)
   request <- .qc_metric_distribution_request(dist)
   if (is.null(request))
     stop("This integration metric distribution does not expose interval probabilities.")

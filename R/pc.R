@@ -258,8 +258,7 @@ pc_fit_distribution.t      <- function(distribution, data, control) {
     !is.null(object$fit[["boot_fit"]])
   sigma_changed <- .qc_sigma_changed(object$metrics, sigma)
 
-  if (is.null(limits) && !sigma_changed && "PPM" %in% names(object$metrics) &&
-      (!has_bootstrap || "PPM" %in% names(object$metrics_boot))) {
+  if (is.null(limits) && !sigma_changed) {
     return(list(
       metrics = object$metrics,
       metrics_boot = object$metrics_boot

@@ -83,7 +83,7 @@ test_that("PPM log density conserves mass when a bin is split at the floor", {
   curve <- log_density$data
   area <- sum(diff(curve$x) * (head(curve$density, -1L) + tail(curve$density, -1L)) / 2)
   expect_equal(area + sum(log_density$atoms$mass), 1, tolerance = 1e-10)
-  expect_equal(log_density$atoms$mass,
+  expect_equal(sum(log_density$atoms$mass[log_density$atoms$x == -6]),
                qc::extract_interval_probabilities(fit, c(-Inf, 1e-6, Inf), "PPM")$PPM[1L])
 })
 
@@ -111,16 +111,6 @@ test_that("prior-only summaries and predictions condition a Normal scale prior o
   expect_true(all(is.finite(predictive)))
   expect_lt(abs(fit$coefficients[["PPM"]] / 1e6 - reference), .002)
   expect_lt(abs(mean(abs(predictive) > 3) - reference), .008)
-})
-
-test_that("public extractors restore PPM from legacy fitted objects", {
-  fit <- qc::bpc(c(-1, 0, 1), LSL = -3, target = 0, USL = 3,
-                 prior = "Jeffreys", method = "integration")
-  expected <- fit$coefficients[["PPM"]]
-  fit$metrics$PPM <- NULL
-  attr(fit$metrics, "distributions")$PPM <- NULL
-  expect_equal(qc::extract_capability_statistics(fit, "PPM")$mean, expected)
-  expect_gt(nrow(qc::extract_ppm_log_density(fit)$data), 0)
 })
 
 test_that("interval extraction returns unconditional mass with finite endpoints", {
@@ -184,21 +174,77 @@ test_that("PPM HPD extraction distinguishes exact and near-unit mass at zero", {
   }
 })
 
-test_that("serialized integration summaries can recover PPM from their retained state", {
-  fit <- qc::bpc(c(-1, 0, 1), LSL = -3, target = 0, USL = 3,
-                 prior = "Jeffreys", method = "integration")
-  legacy <- summary(fit)
-  legacy$metrics$PPM <- NULL
-  attr(legacy$metrics, "distributions")$PPM <- NULL
-  attr(legacy$metrics, "results")$PPM <- NULL
-  legacy$integration_result$metrics <- legacy$metrics
-  legacy$integration_result$results$PPM <- NULL
+test_that("PPM queries reuse integration results when only target and sigma change", {
+  x <- rep(c(-1, 0, 1, 0.5), 4)
+  fit <- qc::bpc(x, LSL = -3, target = 0, USL = 3, prior = "Jeffreys")
+  changed <- summary(fit, LSL = -3, target = 0.5, USL = 3, sigma = 4)
+  expect_identical(changed$integration_result$results$PPM, fit$integration_result$results$PPM)
+  expect_false(identical(changed$metrics$Cpm, fit$metrics$Cpm))
+  expect_false(identical(summary(fit, LSL = -4, target = 0, USL = 3)$metrics$PPM, fit$metrics$PPM))
 
-  path <- tempfile(fileext = ".rds")
-  saveRDS(legacy, path)
-  legacy <- readRDS(path)
+  shifted <- qc::bpc(1e8 + 4 * x, LSL = 1e8 - 12, target = 1e8, USL = 1e8 + 12, prior = "Jeffreys")
+  expect_equal(shifted$metrics$PPM, fit$metrics$PPM, tolerance = 1e-5)
+})
 
-  expect_equal(qc::extract_capability_statistics(legacy, c("PPM", "Cpk")),
-               qc::extract_capability_statistics(fit, c("PPM", "Cpk")))
-  expect_equal(qc::extract_ppm_log_density(legacy), qc::extract_ppm_log_density(fit))
+test_that("failed bootstrap draws do not contribute probability mass", {
+  metrics <- structure(list(PPM = c(1, 2, 3, NA_real_)), class = "capability_metrics")
+  expect_equal(qc::extract_interval_probabilities(metrics, c(-Inf, 2, Inf), "PPM")$PPM, c(2 / 3, 1 / 3))
+  stats <- qc::extract_capability_statistics(metrics, "PPM", ci = "custom",
+                                            ci_custom_left = 1, ci_custom_right = 2)
+  expect_equal(stats$mean, 2)
+  expect_equal(stats$median, 2)
+  expect_equal(stats$coverage, 2 / 3)
+})
+
+test_that("ordinary PPM density and mode distinguish atoms from continuous mass", {
+  for (location in c(0, 4)) {
+    fit <- qc::bpc(rep(location, 10), LSL = -3, target = 0, USL = 3, prior = "Jeffreys")
+    density <- qc::extract_density_data(fit, "PPM")
+    point <- if (location == 0) 0 else 1e6
+    expect_true(all(density$x >= 0 & density$x <= 1e6 & density$density == 0))
+    expect_equal(attr(density, "atoms")$x, point)
+    expect_equal(attr(density, "atoms")$mass, 1)
+    plot <- qc::plot_density(fit, what = "PPM", point_estimate = "mode")
+    atom_layer <- which(vapply(plot$layers, function(layer) inherits(layer$geom, "GeomVline"), logical(1)))
+    expect_equal(ggplot2::ggplot_build(plot)$data[[atom_layer]]$xintercept, point)
+  }
+
+  metrics <- structure(list(PPM = c(0, 1, 2, 3)), class = "capability_metrics")
+  expect_equal(qc::extract_capability_statistics(metrics, "PPM", point_estimate = "mode")$point, 0)
+})
+
+test_that("conjugate PPM survival resolves a small upper tail with concentrated mu", {
+  post <- list(mu_n = .25, k_n = 1e10, alpha_n = 20, beta_n = 20)
+  S <- qc:::.ppm_conjugate_survival(-3, 3, post)
+  sigma <- sqrt(2 * post$beta_n / qchisq(1e-12, 2 * post$alpha_n))
+  threshold <- qc:::.ppm_normal(post$mu_n, sigma, -3, 3)
+  expect_equal(S(threshold) / 1e-12, 1, tolerance = .01)
+  probabilities <- S(c(1e-8, threshold, 999999, 1e6))
+  expect_true(all(diff(probabilities) <= 0))
+  expect_identical(tail(probabilities, 1L), 0)
+  expect_gt(qc:::.ppm_scale(log(.Machine$double.xmin) - log(1e6)), 0)
+  expect_identical(qc:::.ppm_scale(Inf), 1e6)
+})
+
+test_that("all four PPM integration geometries agree with independent posterior draws", {
+  set.seed(917)
+  x <- rnorm(30)
+  sigma <- sqrt(1 / rgamma(100000, (length(x) - 1) / 2, rate = sum((x - mean(x))^2) / 2))
+  mu <- rnorm(length(sigma), mean(x), sigma / sqrt(length(x)))
+  ppm <- pnorm((-2 - mu) / sigma) + pnorm((mu - 3) / sigma)
+  mu_prior <- BayesTools::prior("normal", list(0, 1))
+  sigma_prior <- BayesTools::prior("gamma", list(3, 2))
+  mu_weight <- dnorm(mu)
+  sigma_weight <- sigma * dgamma(sigma, shape = 3, rate = 2)
+  priors <- list("Jeffreys",
+    qc::prior_independent(mu = "Jeffreys_mu", sigma = sigma_prior),
+    qc::prior_independent(mu = mu_prior, sigma = "Jeffreys_sigma"),
+    qc::prior_independent(mu = mu_prior, sigma = sigma_prior))
+  weights <- list(rep(1, length(ppm)), sigma_weight, mu_weight, mu_weight * sigma_weight)
+  for (i in seq_along(priors)) {
+    fit <- qc::bpc(x, LSL = -2, target = 0, USL = 3, prior = priors[[i]], method = "integration")
+    expect_lt(abs(fit$coefficients[["PPM"]] / 1e6 - weighted.mean(ppm, weights[[i]])), .003)
+    actual <- qc::extract_interval_probabilities(fit, c(-Inf, .03e6, Inf), "PPM")$PPM[2L]
+    expect_lt(abs(actual - weighted.mean(ppm > .03, weights[[i]])), .007)
+  }
 })

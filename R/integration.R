@@ -160,18 +160,22 @@ create_prior_unit_information <- function(x) {
 # ==============================================================================
 
 #' Fit using numerical integration method
+#' @param distribution Distribution of the process observations.
 #' @param data Numeric vector of observations
 #' @param LSL Lower specification limit
 #' @param USL Upper specification limit
 #' @param target Target value
 #' @param prior Resolved integration prior object
 #' @param sigma Number of standard deviations for capability metrics
+#' @param sample_priors Whether to fit the metric distributions under the prior.
+#' @param cached_state Previously computed integration state for these data.
+#' @param reuse_ppm Existing PPM entry when the posterior and specification limits match.
 #' @return List with metrics and integration results
 #' @keywords internal
 .bpc_fit_integration <- function(distribution = "normal",
                                  data, LSL, USL, target, prior,
                                  sigma = 3, sample_priors = FALSE,
-                                 cached_state = NULL) {
+                                 cached_state = NULL, reuse_ppm = NULL) {
   .qc_distribution_fit_integration(
     distribution = distribution,
     data = data,
@@ -181,7 +185,8 @@ create_prior_unit_information <- function(x) {
     prior = prior,
     sigma = sigma,
     sample_priors = sample_priors,
-    cached_state = cached_state
+    cached_state = cached_state,
+    reuse_ppm = reuse_ppm
   )
 }
 
@@ -192,7 +197,7 @@ create_prior_unit_information <- function(x) {
 
 .bpc_fit_integration_normal <- function(data, LSL, USL, target, prior,
                                         sigma = 3, sample_priors = FALSE,
-                                        cached_state = NULL) {
+                                        cached_state = NULL, reuse_ppm = NULL) {
   distribution <- "normal"
 
   # If sampling from priors, ignore data (likelihood becomes flat/unity effectively)
@@ -259,9 +264,11 @@ create_prior_unit_information <- function(x) {
   }
 
   # Share prior draws across the metrics that use Monte Carlo summaries.
-  mc_samples <- .integration_prior_draws(prior, cached_state)
+  mc_samples <- if (is.null(reuse_ppm) || inherits(prior, "PriorGeneric"))
+    .integration_prior_draws(prior, cached_state)
 
   results <- lapply(metrics, function(m) {
+    if (m == "PPM" && !is.null(reuse_ppm)) return(reuse_ppm)
     analyze_capability_integration(
       n_grid = if (m == "PPM") 193L else 512L,
       mc_samples = if (inherits(prior, "PriorGeneric") || m == "PPM") mc_samples,

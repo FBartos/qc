@@ -237,51 +237,44 @@ make_solver.PriorSemiConjugateMu <- function(data, LSL, USL, prior,
   sigma_domain <- state$sigma_domain
   base_log_h_max <- state$base_log_h_max
 
-  constrained_probability <- function(s_max, mu_bounds) {
-    if (!is.infinite(s_max) && s_max <= 0) return(0.0)
+  sigma_lower <- max(sigma_support$lower, sigma_domain$lower)
+  sigma_upper <- min(sigma_support$upper, sigma_domain$upper)
+  integrate_sigma <- function(lower, upper, log_mass) {
+    if (upper <= lower) return(0)
 
-    sigma_lower <- max(sigma_support$lower, sigma_domain$lower)
-    sigma_upper <- min(
-      if (is.infinite(s_max)) sigma_domain$upper else max(s_max, 0),
-      sigma_support$upper,
-      sigma_domain$upper
-    )
-    if (!is.finite(sigma_upper) || sigma_upper <= sigma_lower) return(0.0)
-
-    integrand <- function(t) {
+    scaled <- stats::integrate(function(t) {
       sigma <- exp(t)
-      # P(mu in constraint region | sigma, data)
-      sd_mu <- sigma / sqrt(k_n)
-      mb <- mu_bounds(sigma)
-      z_U <- (mb$upper - mu_n) / sd_mu
-      z_L <- (mb$lower - mu_n) / sd_mu
-
-      # Safety check for impossible regions
-      log_prob_mu <- ifelse(z_L >= z_U, -Inf,
-                             log_diff_exp(stats::pnorm(z_U, log.p = TRUE),
-                                          stats::pnorm(z_L, log.p = TRUE)))
-
-      vals <- exp(log_p_sigma(sigma) + log_prob_mu + t - base_log_h_max)
-      vals[!is.finite(vals)] <- 0
-      vals
-    }
-
-    prob_scaled <- stats::integrate(
-      integrand,
-      log(sigma_lower),
-      log(sigma_upper),
-      rel.tol = 1e-5,
-      subdivisions = 400
-    )$value
-    prob <- exp(base_log_h_max - log_Z) * prob_scaled
-    min(max(prob, 0), 1)
+      exp(log_p_sigma(sigma) + log_mass(sigma) + t - base_log_h_max)
+    }, log(lower), log(upper), rel.tol = 1e-5, subdivisions = 400)$value
+    exp(base_log_h_max - log_Z) * scaled
   }
 
   if (metric == "PPM") {
     return(.ppm_survival(function(c) {
       constraint <- .ppm_constraint(c, LSL, USL)
-      constrained_probability(constraint$sigma_max, constraint$bounds)
+      outside_mu <- integrate_sigma(sigma_lower, min(sigma_upper, constraint$sigma_max),
+        function(sigma) {
+          mb <- constraint$bounds(sigma)
+          sd_mu <- sigma / sqrt(k_n)
+          log(stats::pnorm((mb$lower - mu_n) / sd_mu) +
+                stats::pnorm((mb$upper - mu_n) / sd_mu, lower.tail = FALSE))
+        })
+      outside_sigma <- integrate_sigma(max(sigma_lower, constraint$sigma_max), sigma_upper,
+                                      function(sigma) 0)
+      outside_mu + outside_sigma
     }))
+  }
+  constrained_probability <- function(s_max, mu_bounds) {
+    if (!is.infinite(s_max) && s_max <= 0) return(0)
+    prob <- integrate_sigma(sigma_lower, min(s_max, sigma_upper), function(sigma) {
+      mb <- mu_bounds(sigma)
+      sd_mu <- sigma / sqrt(k_n)
+      z_U <- (mb$upper - mu_n) / sd_mu
+      z_L <- (mb$lower - mu_n) / sd_mu
+      ifelse(z_L >= z_U, -Inf, log_diff_exp(stats::pnorm(z_U, log.p = TRUE),
+                                            stats::pnorm(z_L, log.p = TRUE)))
+    })
+    min(max(prob, 0), 1)
   }
   function(c) {
     if (!.metric_can_be_negative(metric) && c <= 0) return(1.0)
@@ -394,19 +387,19 @@ make_solver.PriorSemiConjugateSigma <- function(data, LSL, USL, prior,
       log_integrand <- function(mu) {
         beta_n <- beta0 + (sse + n * (mu - x_bar)^2) / 2
         region <- .ppm_sigma_region(mu, c, LSL, USL)
-        log_mass <- .sigma_interval_log_prob_inv_gamma(
-          region$lower, region$upper,
-          shape = alpha_n_eff, rate = beta_n
-        )
-        state$log_weight(mu) + log_mass - log_Z
+        has_region <- region$upper > region$lower
+        outside <- rep(1, length(mu))
+        outside[has_region] <- stats::pgamma(1 / region$lower[has_region]^2,
+          shape = alpha_n_eff, rate = beta_n[has_region], lower.tail = FALSE) +
+          stats::pgamma(1 / region$upper[has_region]^2, shape = alpha_n_eff, rate = beta_n[has_region])
+        state$log_weight(mu) + log(outside) - log_Z
       }
 
-      .semi_sigma_integrate_log_mu(
-        log_integrand, state$mu_frame,
-        lower = if (c <= 5e5) LSL else -Inf,
-        upper = if (c <= 5e5) USL else Inf,
-        rel.tol = 1e-5
-      )$value
+      cuts <- c(-Inf, LSL, USL, Inf)
+      sum(vapply(seq_len(length(cuts) - 1L), function(i) {
+        .semi_sigma_integrate_log_mu(log_integrand, state$mu_frame,
+          lower = cuts[i], upper = cuts[i + 1L], rel.tol = 1e-5)$value
+      }, numeric(1)))
     }))
   }
 

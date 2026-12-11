@@ -13,10 +13,13 @@
   prior,
   sigma = 3,
   sample_priors = FALSE,
-  cached_state = NULL
+  cached_state = NULL,
+  reuse_ppm = NULL
 )
 }
 \arguments{
+\item{distribution}{Distribution of the process observations.}
+
 \item{data}{Numeric vector of observations}
 
 \item{LSL}{Lower specification limit}
@@ -28,6 +31,12 @@
 \item{prior}{Resolved integration prior object}
 
 \item{sigma}{Number of standard deviations for capability metrics}
+
+\item{sample_priors}{Whether to fit the metric distributions under the prior.}
+
+\item{cached_state}{Previously computed integration state for these data.}
+
+\item{reuse_ppm}{Existing PPM entry when the posterior and specification limits match.}
 }
 \value{
 List with metrics and integration results

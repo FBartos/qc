@@ -17,7 +17,8 @@ extract_capability_statistics(
 \item{what}{Character vector of capability metrics.}
 \item{point_estimate}{Optional point estimate: \code{"none"}, \code{"mean"},
 \code{"median"}, or \code{"mode"}.}
-\item{ci}{Interval type: \code{"none"}, \code{"central"}, \code{"HPD"}, or \code{"custom"}.}
+\item{ci}{Interval type: \code{"none"}, \code{"central"}, \code{"HPD"} (shortest contiguous
+credible interval), or \code{"custom"}.}
 \item{ci_level}{Probability mass for a central or HPD credible interval.}
 \item{ci_custom_left,ci_custom_right}{Inclusive bounds for a custom interval.}
 }

@@ -148,12 +148,14 @@ testthat::test_that("integration summary forwards cached generic state instead o
                                     prior,
                                     sigma,
                                     sample_priors = FALSE,
-                                    cached_state = NULL) {
+                                    cached_state = NULL,
+                                    reuse_ppm = NULL) {
       testthat::expect_identical(distribution, "normal")
       testthat::expect_type(data, "double")
       testthat::expect_length(data, 0)
       testthat::expect_identical(prior, prior_info$prior)
       testthat::expect_identical(sample_priors, FALSE)
+      testthat::expect_null(reuse_ppm)
       testthat::expect_identical(cached_state$n, expected_cached_state$n)
       testthat::expect_identical(cached_state$x_bar, expected_cached_state$x_bar)
       testthat::expect_identical(cached_state$sse, expected_cached_state$sse)
