@@ -59,6 +59,9 @@ extract_point_estimates <- function(obj, what, point_estimate, dfDensity, stats_
 
   vctrs::vec_rbind(!!!lapply(distributions, function(dist) {
     subset_df <- dfDensity[dfDensity$metric == dist$metric, c("x", "density")]
+    atoms <- attr(dfDensity, "atoms")
+    if (!is.null(atoms))
+      attr(subset_df, "atoms") <- atoms[atoms$metric == dist$metric, , drop = FALSE]
     xValue <- .qc_metric_distribution_point_estimate(
       dist,
       point_estimate = point_estimate,
@@ -208,7 +211,7 @@ default_region_cutoffs <- function() {
   cutoffs <- sort(cutoffs)
   region_names <- names(region_colors)
 
-  split_df <- split(dfLines, dfLines$metric)
+  split_df <- split(dfLines, dfLines$metric, drop = TRUE)
 
   processed <- lapply(split_df, function(d) {
     y_cut <- stats::approx(d$x, d$y, xout = cutoffs, rule = 2, ties = "ordered")$y
@@ -316,7 +319,11 @@ build_density_plot <- function(
   # Region coloring layers
   layer_region <- layer_cutoffs <- NULL
   if (show_regions) {
-    dfRegions <- .process_regions(dfLines[dfLines$type == "posterior", ], region_cutoffs, region_colors)
+    index_lines <- if ("PPM" %in% what) dfLines[dfLines$metric != "PPM", ] else dfLines
+    show_regions <- nrow(index_lines) > 0L
+  }
+  if (show_regions) {
+    dfRegions <- .process_regions(index_lines[index_lines$type == "posterior", ], region_cutoffs, region_colors)
     # Off-screen process criteria must not stretch automatic facet axes.
     metric_ranges <- lapply(split(dfLines$x, dfLines$metric, drop = TRUE), range)
     plot_range <- range(dfLines$x, dfPoints$x, ci_data$dfCi$xmin, ci_data$dfCi$xmax, finite = TRUE)
@@ -342,8 +349,8 @@ build_density_plot <- function(
       # If point estimates are shown, limit cutoff lines to mode height to avoid overlapping text
       if (!is.null(dfPoints) && point_estimate != "none") {
         # Use mode height (max density) for each metric
-        dfCutoffSegments <- do.call(rbind, lapply(unique(dfLines$metric), function(m) {
-          d <- dfLines[dfLines$metric == m, ]
+        dfCutoffSegments <- do.call(rbind, lapply(unique(index_lines$metric), function(m) {
+          d <- index_lines[index_lines$metric == m, ]
           mode_height <- max(d$y)
           data.frame(
             x = region_cutoffs,
@@ -362,7 +369,7 @@ build_density_plot <- function(
           inherit.aes = FALSE
         )
       } else {
-        dfCutoffs <- expand.grid(x = region_cutoffs, metric = unique(dfLines$metric))
+        dfCutoffs <- expand.grid(x = region_cutoffs, metric = unique(index_lines$metric))
         dfCutoffs <- dfCutoffs[mapply(in_range, dfCutoffs$x, dfCutoffs$metric), ]
         layer_cutoffs <- ggplot2::geom_vline(
           data = dfCutoffs,
@@ -625,6 +632,8 @@ build_density_plot <- function(
 #' and \code{ci_custom_right}. Both MCMC and numerical integration results
 #' display the supplied bounds and shade the density between them. The interval
 #' mass is determined by these bounds rather than \code{ci_level}.
+#' Region shading and cutoff lines apply only to capability indices. PPM
+#' panels do not use the index classifications.
 #' @export
 #'
 plot_density <- function(obj, ...) {
@@ -721,8 +730,9 @@ plot_density.capability_metrics <- function(
   }
 
   # Extract density data
-  dfDensity <- extract_density_data(obj, what = what)
-  atoms <- attr(dfDensity, "atoms")
+  posterior_density <- extract_density_data(obj, what = what)
+  dfDensity <- posterior_density
+  atoms <- attr(posterior_density, "atoms")
   if (!is.null(atoms)) atoms$type <- "posterior"
   dfDensity$type <- "posterior"
 
@@ -742,7 +752,7 @@ plot_density.capability_metrics <- function(
     obj = obj,
     what = what,
     point_estimate = point_estimate,
-    dfDensity = dfDensity[dfDensity$type == "posterior", ],
+    dfDensity = posterior_density,
     stats_list = NULL
   )
 
@@ -751,7 +761,7 @@ plot_density.capability_metrics <- function(
     what = what,
     ci = ci,
     ci_level = ci_level,
-    dfDensity = dfDensity[dfDensity$type == "posterior", ],
+    dfDensity = posterior_density,
     stats_list = NULL,
     ci_custom_left = ci_custom_left,
     ci_custom_right = ci_custom_right,

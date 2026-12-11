@@ -79,12 +79,18 @@ test_that("PPM integration keeps numerical zero mass at the lower endpoint", {
 test_that("PPM log density conserves mass when a bin is split at the floor", {
   fit <- qc::bpc(c(-1, 0, 1), LSL = -10, target = 0, USL = 10,
                  prior = "Jeffreys", method = "integration")
-  log_density <- qc::extract_ppm_log_density(fit)
+  floor <- 3e-6
+  entry <- fit$integration_result$results$PPM
+  grid <- entry$grid
+  crossing <- grid$x_left < floor & floor < grid$x_right
+  expect_true(any(crossing & grid$mass > 0))
+  log_density <- qc::extract_ppm_log_density(fit, floor = floor)
   curve <- log_density$data
   area <- sum(diff(curve$x) * (head(curve$density, -1L) + tail(curve$density, -1L)) / 2)
   expect_equal(area + sum(log_density$atoms$mass), 1, tolerance = 1e-10)
-  expect_equal(sum(log_density$atoms$mass[log_density$atoms$x == -6]),
-               qc::extract_interval_probabilities(fit, c(-Inf, 1e-6, Inf), "PPM")$PPM[1L])
+  expected <- entry$mass_nonpositive + sum(grid$mass[grid$x_right <= floor]) +
+    sum(grid$mass[crossing] * (floor - grid$x_left[crossing]) / grid$width[crossing])
+  expect_equal(sum(log_density$atoms$mass[log_density$atoms$x == log10(floor)]), expected)
 })
 
 test_that("constant boundary observations use the limiting PPM posterior", {
@@ -213,6 +219,65 @@ test_that("ordinary PPM density and mode distinguish atoms from continuous mass"
   expect_equal(qc::extract_capability_statistics(metrics, "PPM", point_estimate = "mode")$point, 0)
 })
 
+test_that("conjugate PPM survival resolves rare events near both quadrature endpoints", {
+  cases <- data.frame(
+    mu = c(0, .5, 0, .5, .5, 5), k = c(10, 100, 10, 999, 100, 1e6),
+    shape = c(20, 20, 20, 20, 20, 100),
+    threshold = c(1e5, 1e5, 5e5, 1e5, 5e5, 999900),
+    reference = c(1.773686e-4, 2.719297757e-5, 8.999336e-12, 1.691166e-5, 3.748165e-19, 2.245723e-55)
+  )
+  for (i in seq_len(nrow(cases))) {
+    post <- list(mu_n = cases$mu[i], k_n = cases$k[i], alpha_n = cases$shape[i], beta_n = cases$shape[i])
+    survival <- qc:::.ppm_conjugate_survival(-3, 3, post)
+    expect_equal(survival(cases$threshold[i]) / cases$reference[i], 1, tolerance = .01)
+  }
+})
+
+test_that("refining a PPM partition keeps cached boundary probabilities and total mass", {
+  edges <- c(0, 100, 200, 1e6)
+  grid <- data.frame(x = head(edges, -1L) + diff(edges) / 2,
+                     x_left = head(edges, -1L), x_right = tail(edges, -1L),
+                     mass = c(.3, .5, .2))
+  context <- qc:::.new_qc_metric_context(prior = qc:::create_prior_conjugate(), LSL = -3, USL = 3,
+                                       sigma_level = 3)
+  dist <- qc:::.new_qc_metric_distribution("PPM", entry = list(grid = grid), context = context)
+  metrics <- structure(list(PPM = 100), class = "capability_metrics", distributions = list(PPM = dist))
+  testthat::local_mocked_bindings(
+    .integration_make_solver = function(request) function(c) c(.1, .9, .3)[match(c, c(50, 150, 250))],
+    .package = "qc"
+  )
+
+  coarse <- qc::extract_interval_probabilities(metrics, c(-Inf, 100, 200, Inf), "PPM")$PPM
+  refined <- qc::extract_interval_probabilities(metrics, c(-Inf, 50, 100, 150, 200, 250, Inf), "PPM")$PPM
+  expect_true(all(refined >= 0))
+  expect_equal(sum(refined), 1)
+  expect_equal(colSums(matrix(refined, nrow = 2L)), coarse)
+})
+
+test_that("PPM mode estimates reuse density data and plots omit PPM region shading", {
+  metrics <- structure(list(Cpk = seq(.5, 1.5, length.out = 30), PPM = seq(20, 200, length.out = 30)),
+                       class = "capability_metrics")
+  estimate <- qc:::.density_frame_from_samples
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    .density_frame_from_samples = function(samples, metric = NULL) {
+      if (identical(metric, "PPM")) calls <<- calls + 1L
+      estimate(samples, metric)
+    },
+    .package = "qc"
+  )
+  qc::extract_capability_statistics(metrics, "PPM", point_estimate = "mode")
+  expect_equal(calls, 1L)
+
+  plot <- qc::plot_density(metrics, what = c("Cpk", "PPM"), point_estimate = "mode", show_regions = TRUE)
+  expect_equal(calls, 2L)
+  regions <- Filter(function(layer) inherits(layer$geom, "GeomArea"), plot$layers)
+  expect_length(regions, 1L)
+  expect_true(all(regions[[1L]]$data$metric == "Cpk"))
+  ppm <- qc::plot_density(metrics, what = "PPM", show_regions = TRUE)
+  expect_false(any(vapply(ppm$layers, function(layer) inherits(layer$geom, "GeomArea"), logical(1))))
+})
+
 test_that("conjugate PPM survival resolves a small upper tail with concentrated mu", {
   post <- list(mu_n = .25, k_n = 1e10, alpha_n = 20, beta_n = 20)
   S <- qc:::.ppm_conjugate_survival(-3, 3, post)
@@ -243,8 +308,15 @@ test_that("all four PPM integration geometries agree with independent posterior 
   weights <- list(rep(1, length(ppm)), sigma_weight, mu_weight, mu_weight * sigma_weight)
   for (i in seq_along(priors)) {
     fit <- qc::bpc(x, LSL = -2, target = 0, USL = 3, prior = priors[[i]], method = "integration")
-    expect_lt(abs(fit$coefficients[["PPM"]] / 1e6 - weighted.mean(ppm, weights[[i]])), .003)
-    actual <- qc::extract_interval_probabilities(fit, c(-Inf, .03e6, Inf), "PPM")$PPM[2L]
-    expect_lt(abs(actual - weighted.mean(ppm > .03, weights[[i]])), .007)
+    mean_ppm <- weighted.mean(ppm, weights[[i]])
+    sd_ppm <- sqrt(weighted.mean((ppm - mean_ppm)^2, weights[[i]]))
+    expect_lt(abs(fit$coefficients[["PPM"]] / 1e6 - mean_ppm), .003)
+    expect_lt(abs(fit$metrics$PPM[["SD"]] / 1e6 - sd_ppm), .003)
+
+    thresholds <- c(.002, .015, .03, .06)
+    probs <- qc::extract_interval_probabilities(fit, c(-Inf, thresholds * 1e6, Inf), "PPM")$PPM
+    survival <- rev(cumsum(rev(probs[-1L])))
+    reference <- vapply(thresholds, function(c) weighted.mean(ppm > c, weights[[i]]), numeric(1L))
+    expect_lt(max(abs(survival - reference)), .007)
   }
 })

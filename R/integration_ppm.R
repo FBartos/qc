@@ -51,38 +51,86 @@
 }
 
 .ppm_conjugate_survival <- function(LSL, USL, post) {
-  rule <- .composite_gauss_legendre_unit(32L, 8L)
-  df <- 2 * post$alpha_n
+  alpha <- post$alpha_n
+  beta <- post$beta_n
+  sqrt_k <- sqrt(post$k_n)
+  base_edges <- c(0, 10^seq.int(-12L, -1L), 0.5)
+  first_edge <- base_edges[2L]
+  rare_cutoff <- 1000 * first_edge
+  inside <- post$mu_n >= LSL && post$mu_n <= USL
+  rule <- .gauss_legendre_rule(8L)
+  panels <- function(edges) .composite_gauss_legendre_unit(edges = edges, rule = rule)
+  base_rule <- panels(base_edges)
+
   .ppm_survival(function(c) {
     constraint <- .ppm_constraint(c, LSL, USL)
-    chi_threshold <- 2 * post$beta_n / constraint$sigma_max^2
-    sigma_mass <- stats::pchisq(chi_threshold, df, lower.tail = FALSE)
-    sigma_tail <- stats::pchisq(chi_threshold, df)
-    if (sigma_mass == 0) return(sigma_tail)
+    threshold <- beta / constraint$sigma_max^2
+    sigma_tail <- stats::pgamma(threshold, alpha)
+    sigma_mass <- stats::pgamma(threshold, alpha, lower.tail = FALSE)
+    if (sigma_mass <= .Machine$double.eps / 2) return(sigma_tail)
 
-    outside_mass <- function(u) {
-      sigma <- sqrt(2 * post$beta_n / stats::qchisq(sigma_mass * u, df, lower.tail = FALSE))
+    outside_mass <- function(precision) {
+      sigma <- sqrt(beta / precision)
       bounds <- constraint$bounds(sigma)
-      sd_mu <- sigma / sqrt(post$k_n)
+      sd_mu <- sigma / sqrt_k
       stats::pnorm((bounds$lower - post$mu_n) / sd_mu) +
-        stats::pnorm((bounds$upper - post$mu_n) / sd_mu, lower.tail = FALSE)
+        stats::pnorm((post$mu_n - bounds$upper) / sd_mu)
     }
 
-    if (post$k_n < 1000) {
-      conditional_tail <- sum(rule$weights * outside_mass(rule$nodes))
-    } else {
-      # Split at the sigma values where a bound crosses the concentrated posterior center of mu.
+    left_rule <- right_rule <- base_rule
+    left_crossings <- right_crossings <- numeric()
+    if (post$k_n > 10 * alpha) {
+      # Near a crossing, concentrated conditional mu can make the integrand step-like.
       region <- .ppm_sigma_region(post$mu_n, c, LSL, USL)
       crossings <- c(region$lower, region$upper)
-      crossings <- crossings[is.finite(crossings) & crossings > 0 & crossings < constraint$sigma_max]
-      probabilities <- stats::pchisq(2 * post$beta_n / crossings^2, df, lower.tail = FALSE) / sigma_mass
-      breaks <- sort(unique(c(0, 1, probabilities[probabilities > 0 & probabilities < 1])))
-      conditional_tail <- sum(vapply(seq_len(length(breaks) - 1L), function(i) {
-        stats::integrate(outside_mass, breaks[i], breaks[i + 1L],
-                         rel.tol = 1e-8, abs.tol = 0, stop.on.error = FALSE)$value
-      }, numeric(1)))
+      precision <- beta / crossings[is.finite(crossings) & crossings > 0 &
+                                       crossings < constraint$sigma_max]^2
+      left_crossings <- (stats::pgamma(precision, alpha) - sigma_tail) / sigma_mass
+      right_crossings <- stats::pgamma(precision, alpha, lower.tail = FALSE) / sigma_mass
+      left_crossings <- left_crossings[left_crossings > 0 & left_crossings < 0.5]
+      right_crossings <- right_crossings[right_crossings > 0 & right_crossings < 0.5]
+      if (length(left_crossings)) left_rule <- panels(sort(unique(c(base_edges, left_crossings))))
+      if (length(right_crossings)) right_rule <- panels(sort(unique(c(base_edges, right_crossings))))
     }
-    sigma_tail + sigma_mass * conditional_tail
+
+    # Measure distance from the nearest end so upper-tail probabilities never round to one.
+    left_precision <- function(v) stats::qgamma(sigma_tail + sigma_mass * v, alpha)
+    right_precision <- function(u) stats::qgamma(sigma_mass * u, alpha, lower.tail = FALSE)
+    if (inside && sigma_tail < rare_cutoff) {
+      first_exponent <- max(-300L, floor(log10(sigma_tail)) - 4L)
+      edges <- sort(unique(c(0, 10^seq.int(first_exponent, -1L), left_crossings, 0.5)))
+      widths <- diff(edges)
+      # Inside the limits the conditional nonconformity increases with sigma.
+      # Endpoint bounds identify the panels that can contribute to the rare tail.
+      endpoints <- outside_mass(left_precision(edges[-1L]))
+      lower <- sigma_tail + sigma_mass * sum(widths * endpoints)
+      active <- widths * c(1, head(endpoints, -1L)) > (lower / sigma_mass) * 1e-9
+      rare <- panels(edges)
+      keep <- rep(active, each = length(rule$nodes))
+      left <- sum(rare$weights[keep] * outside_mass(left_precision(rare$nodes[keep])))
+      right <- if (0.5 * sigma_mass * tail(endpoints, 1L) > 1e-8 * lower)
+        sum(right_rule$weights * outside_mass(right_precision(right_rule$nodes))) else 0
+      return(sigma_tail + sigma_mass * (left + right))
+    }
+
+    mass <- outside_mass(c(left_precision(left_rule$nodes), right_precision(right_rule$nodes)))
+    left_mass <- left_rule$weights * head(mass, length(left_rule$nodes))
+    right_mass <- right_rule$weights * tail(mass, length(right_rule$nodes))
+    probability <- sigma_tail + sigma_mass * (sum(left_mass) + sum(right_mass))
+    if (probability >= rare_cutoff) return(probability)
+
+    # Outside the limits a rare event can also occur at very small sigma.
+    first_exponent <- max(-300L, floor(log10(probability)) - 4L)
+    refine <- function(panels_rule, contributions, crossings, precision) {
+      edges <- sort(unique(c(0, 10^seq.int(first_exponent, -12L),
+                             crossings[crossings < first_edge])))
+      rare_rule <- panels(edges)
+      sum(contributions[panels_rule$nodes >= first_edge]) +
+        sum(rare_rule$weights * outside_mass(precision(rare_rule$nodes)))
+    }
+    left_total <- refine(left_rule, left_mass, left_crossings, left_precision)
+    right_total <- refine(right_rule, right_mass, right_crossings, right_precision)
+    sigma_tail + sigma_mass * (left_total + right_total)
   })
 }
 

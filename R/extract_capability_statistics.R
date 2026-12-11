@@ -31,8 +31,7 @@ extract_capability_statistics <- function(obj, what, point_estimate = "none",
     median <- .qc_metric_distribution_point_estimate(dist, "median")
     point <- switch(point_estimate,
       none = NA_real_, mean = mean, median = median,
-      mode = .qc_metric_distribution_point_estimate(dist, "mode",
-        density_frame = .qc_metric_distribution_density_data(dist))
+      mode = .qc_metric_distribution_point_estimate(dist, "mode")
     )
     interval <- if (ci == "none") c(NA_real_, NA_real_) else
       .qc_metric_distribution_interval(dist, ci, ci_level,

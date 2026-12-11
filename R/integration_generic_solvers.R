@@ -263,14 +263,14 @@ make_solver.PriorGeneric <- function(data, LSL, USL, prior, metric = "Cpk",
   list(nodes = eig$values[ord], weights = 2 * eig$vectors[1, ord]^2)
 }
 
-# Composite Gauss-Legendre rule on [0, 1] with equal-width panels.
-.composite_gauss_legendre_unit <- function(panels, k = 10L) {
-  rule <- .gauss_legendre_rule(k)
-  edges <- seq(0, 1, length.out = panels + 1L)
+# Composite Gauss-Legendre rule on [0, 1] or explicit panel edges.
+.composite_gauss_legendre_unit <- function(panels, k = 10L,
+                                          edges = seq(0, 1, length.out = panels + 1L),
+                                          rule = .gauss_legendre_rule(k)) {
   half <- diff(edges) / 2
   mid <- edges[-1L] - half
   list(
-    nodes = as.vector(outer(rule$nodes, half) + rep(mid, each = k)),
+    nodes = as.vector(outer(rule$nodes, half) + rep(mid, each = length(rule$nodes))),
     weights = as.vector(outer(rule$weights, half))
   )
 }
