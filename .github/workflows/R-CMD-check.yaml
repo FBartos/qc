@@ -26,6 +26,7 @@ jobs:
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      JAGS_VERSION: '5.0.2'
       R_KEEP_PKG_SOURCE: 'yes'
 
     steps:
@@ -37,10 +38,74 @@ jobs:
           http-user-agent: ${{ matrix.config.http-user-agent }}
           use-public-rspm: true
 
+      - name: Install JAGS on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gfortran libltdl-dev liblapack-dev libblas-dev
+          archive="JAGS-$JAGS_VERSION.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" "https://downloads.sourceforge.net/project/mcmc-jags/JAGS/5.x/Source/$archive"
+          echo "80143e23fc6feca01d4cce440fd8f6aa865a03333ed36baf9e0ce30a8f9e3aea  $archive" | sha256sum --check
+          tar -xzf "$archive"
+          cd "JAGS-$JAGS_VERSION"
+          ./configure --prefix=/usr/local --libdir=/usr/local/lib
+          make -j2
+
+          # Register the install so pak can satisfy the JAGS system dependency via apt.
+          stage="$RUNNER_TEMP/jags-package"
+          make install DESTDIR="$stage"
+          mkdir -p "$stage/DEBIAN"
+          cat > "$stage/DEBIAN/control" <<EOF
+          Package: jags
+          Version: $JAGS_VERSION
+          Architecture: $(dpkg --print-architecture)
+          Maintainer: qc CI <noreply@github.com>
+          Description: JAGS runtime and development headers
+          EOF
+          dpkg-deb --build --root-owner-group "$stage" "$RUNNER_TEMP/jags.deb"
+          sudo dpkg -i "$RUNNER_TEMP/jags.deb"
+          sudo ldconfig
+          echo "PKG_CONFIG_PATH=/usr/local/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+
+      - name: Install JAGS on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          installer="JAGS-$JAGS_VERSION-universal.pkg"
+          curl -fsSL --retry 3 -o "$installer" "https://downloads.sourceforge.net/project/mcmc-jags/JAGS/5.x/macOS/$installer"
+          echo "93114f61d51ad4baae0699a2e6d55afb86c68c5ff0f1a75650884ee609758012  $installer" | shasum -a 256 --check
+          sudo installer -pkg "$installer" -target /
+          echo "PKG_CONFIG_PATH=/opt/jags/lib/pkgconfig-5${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          echo '/opt/jags/bin' >> "$GITHUB_PATH"
+
+      - name: Install JAGS on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $filename = "JAGS-$env:JAGS_VERSION.exe"
+          $installer = Join-Path $env:RUNNER_TEMP $filename
+          curl.exe -fsSL --retry 3 -o $installer "https://downloads.sourceforge.net/project/mcmc-jags/JAGS/5.x/Windows/Rtools45/$filename"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash $installer).Hash -ne '5d95d3063d81a754031a05a03dab97d56b7ec553c03f0993f3be3ea7830d825f') {
+            throw 'JAGS installer checksum mismatch'
+          }
+          $process = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode) { exit $process.ExitCode }
+          $jagsRoot = "C:/progra~1/JAGS/JAGS-$env:JAGS_VERSION"
+          "JAGS_ROOT=$jagsRoot" >> $env:GITHUB_ENV
+          "JAGS_HOME=$jagsRoot" >> $env:GITHUB_ENV
+
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: any::rcmdcheck
           needs: check
+
+      - name: Verify the JAGS runtime
+        shell: Rscript {0}
+        run: stopifnot(rjags::jags.version() == Sys.getenv("JAGS_VERSION"))
 
       - uses: r-lib/actions/check-r-package@v2
         with:
