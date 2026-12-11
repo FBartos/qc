@@ -19,3 +19,4 @@
 ^\.codex$
 ^src$
 ^\.git$
+^\.github$
