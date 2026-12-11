@@ -21,4 +21,6 @@ Custom intervals use \code{ci = "custom"} with \code{ci_custom_left}
 and \code{ci_custom_right}. Both MCMC and numerical integration results
 display the supplied bounds and shade the density between them. The interval
 mass is determined by these bounds rather than \code{ci_level}.
+Region shading and cutoff lines apply only to capability indices. PPM
+panels do not use the index classifications.
 }

@@ -19,12 +19,16 @@
   if (!is.null(degenerate)) {
     return(switch(degenerate$type,
       "point" = degenerate$value,
+      "ppm_boundary" = if (degenerate$k >= 1) 5e5 else 0,
       "normal" = degenerate$mean,
       "pos_inf" = Inf,
       "neg_inf" = -Inf,
       stop("Unknown degenerate metric distribution type: ", degenerate$type)
     ))
   }
+
+  if (is.list(entry) && identical(entry$metric, "PPM") && isTRUE(entry$mass_nonpositive > 0))
+    return(0)
 
   stats <- .integration_result_stats(entry)
   if (!is.null(stats)) {
@@ -158,9 +162,9 @@
   density[!valid] <- 0
   width[!valid] <- 0
 
-  cond_mass <- density * width
+  cond_mass <- grid$mass %||% (density * width)
   total_cond_mass <- sum(cond_mass)
-  if (!is.finite(total_cond_mass) || total_cond_mass <= 0) {
+  if (!is.finite(total_cond_mass) || (total_cond_mass <= 0 && !isTRUE(entry$mass_nonpositive > 0))) {
     return(NULL)
   }
 
@@ -207,8 +211,8 @@
   }
 
   support_lower <- support_lower %||% min(edges$left[width > 0], na.rm = TRUE)
-  abs_density <- density * (grid_mass / total_cond_mass)
-  abs_mass <- abs_density * width
+  abs_mass <- if (total_cond_mass > 0) cond_mass * (grid_mass / total_cond_mass) else numeric(length(cond_mass))
+  abs_density <- pmin(ifelse(width > 0, abs_mass / width, 0), .Machine$double.xmax)
 
   list(
     x = if (!is.null(grid) && !is.null(grid$x)) as.numeric(grid$x) else as.numeric(x),
@@ -222,7 +226,8 @@
     mass_nonpositive = mass_nonpositive,
     left_tail_mass = left_tail_mass,
     right_tail_mass = right_tail_mass,
-    support_lower = support_lower
+    support_lower = support_lower,
+    support_upper = if (is.list(entry) && identical(entry$metric, "PPM")) 1e6 else Inf
   )
 }
 
@@ -237,7 +242,7 @@
     stop("`interval_breaks` must not contain missing values.")
   }
 
-  interior_idx <- seq.int(2L, length(interval_breaks) - 1L)
+  interior_idx <- seq_len(length(interval_breaks) - 2L) + 1L
   if (length(interior_idx) > 0L &&
       any(!is.finite(interval_breaks[interior_idx]))) {
     stop("`interval_breaks` must have finite interior break points.")
@@ -284,10 +289,10 @@
   ], 1)
 
   if (!length(tail_density) || !is.finite(tail_density) || tail_density <= 0) {
-    return(Inf)
+    return(grid_info$support_upper)
   }
 
-  tail_start + tail_mass / tail_density
+  min(tail_start + tail_mass / tail_density, grid_info$support_upper)
 }
 
 .integration_interval_index <- function(value, interval_breaks) {
@@ -311,111 +316,72 @@
   as.integer(idx)
 }
 
-.integration_interval_overlap <- function(left, right, lo, hi) {
-  overlap_left <- max(left, lo)
-  overlap_right <- min(right, hi)
-  max(0, overlap_right - overlap_left)
+.integration_grid_cells <- function(info) {
+  left_tail <- .integration_left_tail_endpoint(info, 0)
+  if (!is.finite(left_tail)) left_tail <- info$left[1L]
+  right_tail <- .integration_right_tail_endpoint(info)
+  cells <- data.frame(
+    left = c(0, left_tail, info$left, tail(info$right, 1), Inf),
+    right = c(0, info$left[1L], info$right, right_tail, Inf),
+    mass = c(info$mass_nonpositive, info$left_tail_mass, info$abs_mass,
+             if (is.finite(right_tail)) info$right_tail_mass else 0,
+             if (is.infinite(right_tail)) info$right_tail_mass else 0)
+  )
+  cells <- cells[cells$mass > 0, , drop = FALSE]
+  cells[order(cells$left, cells$right), , drop = FALSE]
+}
+
+.integration_cell_quantiles <- function(cells, probs, cumulative = cumsum(cells$mass),
+                                        right_limit = FALSE) {
+  index <- pmin(nrow(cells), 1L + findInterval(probs, cumulative, left.open = !right_limit))
+  lower <- cells$left[index]
+  upper <- cells$right[index]
+  continuous <- lower < upper
+  fraction <- (probs - c(0, cumulative)[index]) / cells$mass[index]
+  lower[continuous] <- lower[continuous] +
+    (upper[continuous] - lower[continuous]) * pmin(1, pmax(0, fraction[continuous]))
+  lower[probs >= 1] <- tail(cells$right, 1)
+  lower
 }
 
 .integration_quantiles_from_density <- function(x, density, probs, area = 1,
                                                 entry = NULL) {
-  grid_info <- .integration_density_grid_info(
-    entry = entry,
-    x = x,
-    density = density,
-    area = area
-  )
-  if (is.null(grid_info)) {
-    return(rep(NA_real_, length(probs)))
-  }
+  info <- .integration_density_grid_info(entry = entry, x = x, density = density, area = area)
+  quantiles <- rep(NA_real_, length(probs))
+  if (is.null(info)) return(quantiles)
 
-  cum_grid_mass <- cumsum(grid_info$abs_mass)
-
-  vapply(probs, function(prob) {
-    if (!is.finite(prob)) {
-      return(NA_real_)
-    }
-
-    prob <- max(min(prob, 1), 0)
-
-    if (prob <= grid_info$mass_nonpositive) {
-      return(0)
-    }
-
-    prob_after_nonpositive <- prob - grid_info$mass_nonpositive
-
-    if (grid_info$left_tail_mass > 0 && prob_after_nonpositive <= grid_info$left_tail_mass) {
-      return(.integration_left_tail_endpoint(grid_info, prob_after_nonpositive))
-    }
-
-    prob_in_grid <- prob_after_nonpositive - grid_info$left_tail_mass
-
-    if (prob_in_grid <= 0 || grid_info$grid_mass <= 0) {
-      return(grid_info$left[1])
-    }
-
-    if (prob_in_grid >= grid_info$grid_mass) {
-      return(.integration_right_tail_endpoint(
-        grid_info,
-        prob_in_grid - grid_info$grid_mass
-      ))
-    }
-
-    idx <- which(cum_grid_mass >= prob_in_grid)[1]
-    prev_mass <- if (idx > 1L) cum_grid_mass[idx - 1L] else 0
-
-    if (!is.finite(grid_info$abs_density[idx]) || grid_info$abs_density[idx] <= 0) {
-      return(grid_info$x[idx])
-    }
-
-    grid_info$left[idx] + (prob_in_grid - prev_mass) / grid_info$abs_density[idx]
-  }, numeric(1))
+  valid <- is.finite(probs)
+  quantiles[valid] <- .integration_cell_quantiles(.integration_grid_cells(info),
+                                                 pmin(1, pmax(0, probs[valid])))
+  quantiles
 }
 
 .integration_hdi_from_density <- function(x, density, ci_level, area = 1,
                                           entry = NULL) {
-  grid_info <- .integration_density_grid_info(
-    entry = entry,
-    x = x,
-    density = density,
-    area = area
-  )
-  if (is.null(grid_info)) {
-    return(c(NA_real_, NA_real_))
-  }
-
   ci_level <- max(min(ci_level, 1), 0)
-
-  if (ci_level <= grid_info$mass_nonpositive) {
+  zero_mass <- if (is.list(entry)) entry$mass_nonpositive
+  if (!is.null(zero_mass) && is.finite(zero_mass) && zero_mass > 0 && ci_level <= zero_mass)
     return(c(0, 0))
-  }
 
-  remaining_mass <- ci_level - grid_info$mass_nonpositive
-  if (remaining_mass <= grid_info$left_tail_mass) {
-    return(c(
-      grid_info$support_lower %||% grid_info$left[1],
-      .integration_left_tail_endpoint(grid_info, remaining_mass)
-    ))
-  }
+  info <- .integration_density_grid_info(entry = entry, x = x, density = density, area = area)
+  if (is.null(info)) return(c(NA_real_, NA_real_))
 
-  target_mass <- remaining_mass - grid_info$left_tail_mass
-  tail_mass_needed <- max(0, target_mass - grid_info$grid_mass)
-  target_mass <- min(target_mass, grid_info$grid_mass)
-  sorted_idx <- order(grid_info$abs_density, decreasing = TRUE)
-  cum_mass <- cumsum(grid_info$abs_mass[sorted_idx])
-  cutoff_idx <- which(cum_mass >= target_mass)[1]
-
-  if (is.na(cutoff_idx)) {
-    cutoff_idx <- length(sorted_idx)
-  }
-
-  hdi_idx <- sorted_idx[seq_len(cutoff_idx)]
-  upper <- max(grid_info$right[hdi_idx])
-  if (tail_mass_needed > 0) {
-    upper <- max(upper, .integration_right_tail_endpoint(grid_info, tail_mass_needed))
-  }
-
-  c(min(grid_info$left[hdi_idx]), upper)
+  cells <- .integration_grid_cells(info)
+  if (ci_level == 0) return(rep(cells$left[1L], 2L))
+  cumulative <- cumsum(cells$mass)
+  # Quantile interpolation is linear between cell boundaries. A shortest
+  # interval can therefore be placed with at least one endpoint at a knot.
+  knots <- cumulative[cumulative > 0 & cumulative < 1]
+  left_knots <- knots[knots <= 1 - ci_level]
+  right_knots <- knots[knots >= ci_level]
+  lo <- c(0, 1 - ci_level, left_knots, right_knots - ci_level)
+  hi <- c(ci_level, 1, left_knots + ci_level, right_knots)
+  lower <- .integration_cell_quantiles(cells, lo, cumulative, right_limit = TRUE)
+  upper <- .integration_cell_quantiles(cells, hi, cumulative)
+  widths <- upper - lower
+  widths[upper == lower] <- 0
+  i <- which.min(widths)
+  c(lower[i], upper[i])
 }
 
 .integration_hdi_from_samples <- function(x, ci_level) {
@@ -439,108 +405,31 @@
   c(x[best_ci], x[best_ci + n_ci])
 }
 
-.integration_interval_probs_from_grid <- function(entry, interval_breaks) {
-  if (!is.list(entry) || is.null(entry$grid)) {
+.integration_interval_probs_from_grid <- function(entry, interval_breaks, normalize = TRUE, right = TRUE) {
+  grid <- entry$grid
+  if (!is.data.frame(grid) || !all(c("x", "density") %in% names(grid)) || nrow(grid) < 1L)
     return(NULL)
-  }
 
   interval_breaks <- .integration_validate_interval_breaks(interval_breaks)
+  info <- .integration_density_grid_info(entry = entry, x = grid, density = grid$density,
+                                         area = entry$area %||% 1)
+  if (is.null(info)) return(NULL)
 
-  g <- entry$grid
-  if (!is.data.frame(g) || !all(c("x", "density") %in% names(g)) || nrow(g) < 1L) {
-    return(NULL)
-  }
+  cells <- .integration_grid_cells(info)
+  width <- cells$right - cells$left
+  continuous <- cells$left < cells$right
+  left <- head(interval_breaks, -1L)
+  upper <- tail(interval_breaks, -1L)
+  bins <- cut(cells$left[!continuous], interval_breaks, right = right,
+              include.lowest = TRUE, labels = FALSE)
+  probs <- vapply(seq_along(left), function(i) {
+    overlap <- pmax(0, pmin(cells$right[continuous], upper[i]) -
+                      pmax(cells$left[continuous], left[i]))
+    sum(cells$mass[continuous] * (overlap / width[continuous])) +
+      sum(cells$mass[!continuous][which(bins == i)])
+  }, numeric(1))
 
-  grid_info <- .integration_density_grid_info(
-    entry = entry,
-    x = g,
-    density = g$density,
-    area = entry$area %||% 1
-  )
-  if (is.null(grid_info)) {
-    return(NULL)
-  }
-
-  n_intervals <- length(interval_breaks) - 1L
-  probs <- numeric(n_intervals)
-
-  if (grid_info$mass_nonpositive > 0) {
-    zero_idx <- .integration_interval_index(0, interval_breaks)
-    if (!is.na(zero_idx)) {
-      probs[zero_idx] <- probs[zero_idx] + grid_info$mass_nonpositive
-    }
-  }
-
-  if (grid_info$left_tail_mass > 0) {
-    tail_lo <- grid_info$support_lower
-    tail_hi <- grid_info$left[1]
-    tail_width <- tail_hi - tail_lo
-
-    if (is.finite(tail_lo) && is.finite(tail_hi) && tail_width > 0) {
-      for (j in seq_len(n_intervals)) {
-        overlap <- .integration_interval_overlap(
-          tail_lo,
-          tail_hi,
-          interval_breaks[j],
-          interval_breaks[j + 1L]
-        )
-        if (overlap > 0) {
-          probs[j] <- probs[j] + grid_info$left_tail_mass * overlap / tail_width
-        }
-      }
-    } else {
-      tail_idx <- .integration_interval_index(tail_hi, interval_breaks)
-      if (!is.na(tail_idx)) {
-        probs[tail_idx] <- probs[tail_idx] + grid_info$left_tail_mass
-      }
-    }
-  }
-
-  for (i in seq_along(grid_info$abs_mass)) {
-    if (!is.finite(grid_info$abs_density[i]) || grid_info$abs_density[i] <= 0) {
-      next
-    }
-
-    for (j in seq_len(n_intervals)) {
-      overlap <- .integration_interval_overlap(
-        grid_info$left[i],
-        grid_info$right[i],
-        interval_breaks[j],
-        interval_breaks[j + 1L]
-      )
-      if (overlap > 0) {
-        probs[j] <- probs[j] + grid_info$abs_density[i] * overlap
-      }
-    }
-  }
-
-  if (grid_info$right_tail_mass > 0) {
-    tail_lo <- tail(grid_info$right, 1)
-    tail_hi <- .integration_right_tail_endpoint(grid_info)
-    tail_width <- tail_hi - tail_lo
-
-    if (is.finite(tail_lo) && is.finite(tail_hi) && tail_width > 0) {
-      for (j in seq_len(n_intervals)) {
-        overlap <- .integration_interval_overlap(
-          tail_lo,
-          tail_hi,
-          interval_breaks[j],
-          interval_breaks[j + 1L]
-        )
-        if (overlap > 0) {
-          probs[j] <- probs[j] + grid_info$right_tail_mass * overlap / tail_width
-        }
-      }
-    } else if (is.infinite(interval_breaks[length(interval_breaks)])) {
-      probs[n_intervals] <- probs[n_intervals] + grid_info$right_tail_mass
-    }
-  }
-
-  total <- sum(probs)
-  if (total > 0) {
-    probs <- probs / total
-  }
-
+  if (normalize && sum(probs) > 0) probs <- probs / sum(probs)
   probs
 }
 
@@ -548,7 +437,7 @@
                                                    metric, prior, cached_state,
                                                    LSL, USL, target,
                                                    sigma_level = 3,
-                                                   request = NULL) {
+                                                   request = NULL, normalize = TRUE) {
   request <- .as_qc_integration_request(
     request = request,
     data = numeric(0),
@@ -570,10 +459,10 @@
 
   interval_breaks <- .integration_validate_interval_breaks(interval_breaks)
   n_intervals <- length(interval_breaks) - 1L
-  probs <- .integration_direct_interval_probs(entry, interval_breaks)
+  probs <- .integration_direct_interval_probs(entry, interval_breaks, normalize = normalize)
 
   if (is.null(probs)) {
-    grid_probs <- .integration_interval_probs_from_grid(entry, interval_breaks)
+    grid_probs <- .integration_interval_probs_from_grid(entry, interval_breaks, normalize = normalize)
 
     probs <- vapply(seq_len(n_intervals), function(j) {
       lo <- interval_breaks[j]
@@ -607,10 +496,8 @@
     }
   }
 
-  total <- sum(probs)
-  if (total > 0) {
-    probs <- probs / total
-  }
+  if (normalize && sum(probs) > 0)
+    probs <- probs / sum(probs)
 
   probs
 }

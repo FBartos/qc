@@ -771,6 +771,17 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
     ))
   }
 
+  if (metric == "PPM" && (is.null(case_info$degenerate) || case_info$degenerate$type == "ppm_boundary")) {
+    S <- .integration_make_solver(request = request)
+    moments <- .integration_compute_metric_moments(request = request)
+    entry <- .analyze_ppm_distribution(S, moments, n_grid, divergence_info)
+    if (!is.null(case_info$degenerate)) {
+      entry$degenerate <- case_info$degenerate
+      entry$stats[c("HDI_Lo", "HDI_Hi")] <- .degenerate_metric_interval(entry$degenerate, "HPD", 0.95)
+    }
+    return(entry)
+  }
+
   if (!is.null(case_info$degenerate)) {
     return(.analyze_degenerate_metric_distribution(
       metric,
@@ -936,7 +947,7 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
 
     # Compute PDF via finite differences
     pdf_vals <- -diff(S_vals) / diff(grid_x)
-    mid_x <- (grid_x[-1] + grid_x[-n_grid]) / 2
+    mid_x <- (grid_x[-1L] + grid_x[-length(grid_x)]) / 2
     dx <- diff(grid_x)
 
     # Handle NaN/negative in PDF

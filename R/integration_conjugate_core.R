@@ -22,7 +22,8 @@
 .nig_posterior <- function(prior, n, x_bar, SS) {
   if (n > 0) {
     k_n     <- prior$k0 + n
-    mu_n    <- (prior$k0 * prior$mu0 + n * x_bar) / k_n
+    mu_n    <- if (prior$k0 == 0 || prior$mu0 == x_bar) x_bar else
+      (prior$k0 * prior$mu0 + n * x_bar) / k_n
     alpha_n <- prior$alpha0 + n / 2
     beta_n  <- prior$beta0 + 0.5 * SS + (prior$k0 * n * (x_bar - prior$mu0)^2) / (2 * k_n)
   } else {
@@ -97,6 +98,12 @@
 
   boundary_sd <- 1 / (sigma_level * sqrt(k_n))
 
+  if (metric == "PPM") {
+    if (mu_n == LSL || mu_n == USL)
+      return(list(type = "ppm_boundary", k = k_n))
+    return(list(type = "point", value = .ppm_normal(mu_n, 0, LSL, USL)))
+  }
+
   if (metric == "Cp") {
     return(list(type = "pos_inf"))
   }
@@ -149,6 +156,7 @@
 .degenerate_metric_moments <- function(dist) {
   switch(dist$type,
     "point" = list(mean = dist$value, sd = 0),
+    "ppm_boundary" = list(mean = 5e5, sd = 1e6 * sqrt(asin(1 / (dist$k + 1)) / (2 * pi))),
     "normal" = list(mean = dist$mean, sd = dist$sd),
     "pos_inf" = list(mean = Inf, sd = Inf),
     "neg_inf" = list(mean = -Inf, sd = Inf),
@@ -160,6 +168,7 @@
   probs <- pmin(pmax(probs, 0), 1)
   switch(dist$type,
     "point" = rep(dist$value, length(probs)),
+    "ppm_boundary" = 1e6 * stats::pnorm(stats::qnorm(probs) / sqrt(dist$k)),
     "normal" = stats::qnorm(probs, mean = dist$mean, sd = dist$sd),
     "pos_inf" = rep(Inf, length(probs)),
     "neg_inf" = rep(-Inf, length(probs)),
@@ -173,6 +182,9 @@
 
   switch(dist$type,
     "point" = rep(dist$value, 2),
+    "ppm_boundary" = .degenerate_metric_quantiles(dist,
+      if (ci == "HPD" && dist$k < 1) c(0, ci_level) else c(h, 1 - h)
+    ),
     "normal" = {
       if (ci == "central" || ci == "HPD") {
         stats::qnorm(c(h, 1 - h), mean = dist$mean, sd = dist$sd)
@@ -193,6 +205,8 @@
     c <- as.numeric(c)
     switch(dist$type,
       "point" = as.numeric(c < dist$value),
+      "ppm_boundary" = stats::pnorm(sqrt(dist$k) * stats::qnorm(pmin(pmax(c / 1e6, 0), 1)),
+                                   lower.tail = FALSE),
       "normal" = stats::pnorm(c, mean = dist$mean, sd = dist$sd,
                                lower.tail = FALSE),
       "pos_inf" = as.numeric(c < Inf),
@@ -209,6 +223,13 @@
     c <- as.numeric(c)
     switch(dist$type,
       "normal" = stats::dnorm(c, mean = dist$mean, sd = dist$sd),
+      "ppm_boundary" = {
+        values <- numeric(length(c))
+        inside <- c > 0 & c < 1e6
+        z <- stats::qnorm(c[inside] / 1e6)
+        values[inside] <- sqrt(dist$k) * exp(-0.5 * (dist$k - 1) * z^2) / 1e6
+        values
+      },
       "point" = rep(0, length(c)),
       "pos_inf" = rep(0, length(c)),
       "neg_inf" = rep(0, length(c)),
@@ -229,6 +250,7 @@
     # Match cut(..., include.lowest = TRUE): bins are left-open/right-closed
     # after the first interval, so boundary point masses are not dropped.
     "point" = as.numeric(lower < dist$value && dist$value <= upper),
+    "ppm_boundary" = .integration_interval_prob_from_survival(.degenerate_metric_solver(dist), bounds),
     "normal" = {
       stats::pnorm(upper, mean = dist$mean, sd = dist$sd) -
         stats::pnorm(lower, mean = dist$mean, sd = dist$sd)
@@ -278,11 +300,13 @@
   hdi <- .degenerate_metric_interval(dist, "HPD", 0.95)
   median_val <- .degenerate_metric_quantiles(dist, 0.5)
 
+  ppm_point <- metric == "PPM" && dist$type == "point"
+  grid <- if (ppm_point) data.frame(x = c(0, 1e6), density = 0) else
+    .degenerate_metric_grid(dist, n_grid, metric_can_be_negative = metric_can_be_negative)
   list(
     metric = metric,
-    grid = .degenerate_metric_grid(dist, n_grid,
-                                   metric_can_be_negative = metric_can_be_negative),
-    area = if (dist$type %in% c("point", "normal")) 1 else 0,
+    grid = grid,
+    area = if (!ppm_point && dist$type %in% c("point", "normal")) 1 else 0,
     stats = c(Mean = moments$mean, Median = median_val, SD = moments$sd,
               Q2.5 = central[1], Q97.5 = central[2],
               HDI_Lo = hdi[1], HDI_Hi = hdi[2]),

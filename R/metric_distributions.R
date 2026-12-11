@@ -1,7 +1,7 @@
 # Internal adapter layer for backend-neutral capability-metric distributions.
 
 .qc_metric_names <- function() {
-  c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm")
+  c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm", "PPM")
 }
 
 .new_qc_metric_context <- function(prior = NULL,
@@ -32,6 +32,9 @@
   if (is.null(samples) && is.null(entry) && is.null(stats)) {
     stop("A metric distribution requires samples, an integration entry, or stats.")
   }
+
+  if (!is.null(samples))
+    samples <- samples[!is.na(samples)]
 
   if (is.null(stats) && !is.null(entry) && is.list(entry) && !is.null(entry$stats)) {
     stats <- entry$stats
@@ -190,12 +193,15 @@
   .as_qc_metric_distributions(obj, what = what)
 }
 
-.density_frame_from_samples <- function(samples) {
+.density_frame_from_samples <- function(samples, metric = NULL) {
   samples <- samples[is.finite(samples)]
 
-  if (length(samples) < 2L) {
-    stop("Cannot estimate a density: need at least two finite sample values.")
+  if (identical(metric, "PPM")) {
+    parts <- .ppm_sample_density(samples)
+    return(structure(parts$data, atoms = parts$atoms))
   }
+  if (length(samples) < 2L)
+    stop("Cannot estimate a density: need at least two finite sample values.")
 
   density_estimate <- stats::density(samples)
   tibble::tibble(
@@ -205,6 +211,17 @@
 }
 
 .density_frame_from_entry <- function(entry) {
+  if (identical(entry$metric, "PPM")) {
+    if (identical(entry$degenerate$type, "point")) {
+      atoms <- data.frame(x = entry$degenerate$value, mass = 1)
+      return(structure(.ppm_empty_density(atoms, logarithmic = FALSE), atoms = atoms))
+    }
+    if (!is.null(entry$grid$mass)) {
+      parts <- .ppm_grid_density(entry)
+      return(structure(parts$data, atoms = parts$atoms))
+    }
+  }
+
   if (is.list(entry) && !is.null(entry$grid)) {
     grid <- entry$grid
 
@@ -219,7 +236,7 @@
   }
 
   if (is.list(entry) && !is.null(entry$samples)) {
-    return(.density_frame_from_samples(entry$samples))
+    return(.density_frame_from_samples(entry$samples, entry$metric))
   }
 
   stop("This integration metric distribution does not expose density data.")
@@ -227,22 +244,27 @@
 
 .qc_metric_distribution_density_data <- function(dist, levels = dist$metric) {
   df <- if (!is.null(dist$samples)) {
-    .density_frame_from_samples(dist$samples)
+    .density_frame_from_samples(dist$samples, dist$metric)
   } else {
     .density_frame_from_entry(dist$entry)
   }
 
-  tibble::tibble(
-    x = df$x,
-    density = df$density,
-    metric = factor(dist$metric, levels = levels)
-  )
+  out <- tibble::tibble(x = df$x, density = df$density, metric = factor(dist$metric, levels = levels))
+  atoms <- attr(df, "atoms")
+  if (!is.null(atoms) && nrow(atoms)) {
+    atoms$metric <- factor(dist$metric, levels = levels)
+    attr(out, "atoms") <- atoms
+  }
+  out
 }
 
 .sample_metric_interval <- function(samples, ci, ci_level,
                                      ci_custom_left = NULL,
                                      ci_custom_right = NULL,
                                      bf_support = NULL) {
+  if (ci %in% c("central", "HPD") && length(samples) < 2L)
+    return(rep(if (length(samples)) samples[1L] else NA_real_, 2L))
+
   h <- (1 - ci_level) / 2
 
   switch(ci,
@@ -254,67 +276,41 @@
   )
 }
 
-.sample_metric_stats <- function(samples, ci_level = 0.95) {
-  central <- .sample_metric_interval(samples, "central", ci_level)
-  hdi <- .sample_metric_interval(samples, "HPD", ci_level)
-
-  c(
-    Mean = mean(samples),
-    Median = stats::median(samples),
-    SD = stats::sd(samples),
-    Q2.5 = central[1],
-    Q97.5 = central[2],
-    HDI_Lo = hdi[1],
-    HDI_Hi = hdi[2]
-  )
+.sample_metric_stats <- function(samples) {
+  c(Mean = mean(samples), Median = stats::median(samples), SD = stats::sd(samples))
 }
 
-.qc_metric_distribution_stats <- function(dist, ci_level = 0.95) {
-  if (!is.null(dist$stats)) {
-    return(dist$stats)
-  }
-
-  if (!is.null(dist$samples)) {
-    stats <- .sample_metric_stats(dist$samples, ci_level = ci_level)
-    dist$stats <- stats
-    return(stats)
-  }
-
+.qc_metric_distribution_stats <- function(dist) {
+  if (!is.null(dist$stats)) return(dist$stats)
+  if (!is.null(dist$samples)) return(.sample_metric_stats(dist$samples))
   .integration_result_stats(dist$entry)
 }
 
 .qc_metric_distribution_point_estimate <- function(dist,
                                                    point_estimate,
                                                    density_frame = NULL) {
-  if (point_estimate == "none") {
-    return(NULL)
+  if (point_estimate == "none") return(NULL)
+
+  if (point_estimate == "mode") {
+    if (is.null(density_frame) && (!is.null(dist$samples) ||
+                                   !is.null(dist$entry$grid) || !is.null(dist$entry$samples))) {
+      density_frame <- .qc_metric_distribution_density_data(dist)
+    }
+    atoms <- attr(density_frame, "atoms")
+    if (!is.null(atoms) && nrow(atoms)) return(atoms$x[which.max(atoms$mass)])
+    if (!is.null(dist$samples)) return(density_frame$x[which.max(density_frame$density)])
+    return(.integration_result_mode(dist$entry %||% dist$stats,
+                                    x = density_frame$x, density = density_frame$density))
   }
 
-  if (is.null(dist$samples)) {
-    stats <- .qc_metric_distribution_stats(dist)
-    return(switch(point_estimate,
-      "mean" = unname(stats["Mean"]),
-      "median" = unname(stats["Median"]),
-      "mode" = .integration_result_mode(
-        dist$entry %||% dist$stats,
-        x = if (is.null(density_frame)) NULL else density_frame$x,
-        density = if (is.null(density_frame)) NULL else density_frame$density
-      ),
-      stop("Unknown point_estimate.")
-    ))
+  if (!is.null(dist$samples)) {
+    return(switch(point_estimate, "mean" = mean(dist$samples), "median" = stats::median(dist$samples),
+                  stop("Unknown point_estimate.")))
   }
 
-  switch(point_estimate,
-    "mean" = mean(dist$samples),
-    "median" = stats::median(dist$samples),
-    "mode" = {
-      if (is.null(density_frame)) {
-        density_frame <- .density_frame_from_samples(dist$samples)
-      }
-      density_frame$x[which.max(density_frame$density)]
-    },
-    stop("Unknown point_estimate.")
-  )
+  stats <- .qc_metric_distribution_stats(dist)
+  switch(point_estimate, "mean" = unname(stats["Mean"]), "median" = unname(stats["Median"]),
+         stop("Unknown point_estimate."))
 }
 
 .qc_metric_distribution_interval <- function(dist,
@@ -339,6 +335,16 @@
     ))
   }
 
+  if (dist$metric == "PPM" && ci == "central" && !is.null(dist$entry$grid$mass)) {
+    if (isTRUE(all.equal(ci_level, 0.95)))
+      return(unname(dist$entry$stats[c("Q2.5", "Q97.5")]))
+    request <- .qc_metric_distribution_request(dist)
+    if (!is.null(request)) {
+      h <- (1 - ci_level) / 2
+      return(.ppm_quantiles(.integration_make_solver(request = request), c(h, 1 - h)))
+    }
+  }
+
   .integration_interval_from_entry(
     dist$entry %||% dist$stats,
     ci = ci,
@@ -348,33 +354,12 @@
   )
 }
 
-.qc_metric_distribution_interval_probs <- function(dist, interval_breaks) {
-  if (!is.null(dist$samples)) {
-    return(.integration_interval_probs_from_samples(dist$samples, interval_breaks))
-  }
-
-  entry <- dist$entry
-  direct_probs <- .integration_direct_interval_probs(entry, interval_breaks)
-  if (!is.null(direct_probs)) {
-    return(direct_probs)
-  }
-
+.qc_metric_distribution_request <- function(dist) {
   context <- dist$context
-  has_solver_context <- !is.null(context) &&
-    !is.null(context$prior) &&
-    !is.null(context$LSL) &&
-    !is.null(context$USL)
+  if (is.null(context$prior) || is.null(context$LSL) || is.null(context$USL))
+    return(NULL)
 
-  if (!has_solver_context) {
-    grid_probs <- .integration_interval_probs_from_grid(entry, interval_breaks)
-    if (!is.null(grid_probs)) {
-      return(grid_probs)
-    }
-
-    stop("This integration metric distribution does not expose interval probabilities.")
-  }
-
-  request <- .new_qc_integration_request(
+  .new_qc_integration_request(
     data = numeric(0),
     LSL = context$LSL,
     USL = context$USL,
@@ -384,18 +369,55 @@
     cached_state = context$cached_state,
     sigma_level = context$sigma_level
   )
+}
+
+.qc_metric_distribution_interval_probs <- function(dist, interval_breaks, right = TRUE) {
+  interval_breaks <- .integration_validate_interval_breaks(interval_breaks)
+
+  entry <- dist$entry
+  samples <- dist$samples %||% entry$samples %||% entry$degenerate$value
+  if (!is.null(samples))
+    return(.integration_interval_probs_from_samples(samples, interval_breaks, right = right))
+
+  if (dist$metric == "PPM" && !is.null(entry$grid$mass)) {
+    grid <- entry$grid
+    edges <- c(grid$x_left, tail(grid$x_right, 1))
+    grid_survival <- c(rev(cumsum(rev(grid$mass))), 0)
+    survival <- grid_survival[match(interval_breaks, edges)]
+    survival[interval_breaks < 0] <- 1
+    survival[interval_breaks >= 1e6] <- 0
+    unknown <- is.na(survival)
+    if (any(unknown)) {
+      request <- .qc_metric_distribution_request(dist)
+      if (!is.null(request)) {
+        breaks <- interval_breaks[unknown]
+        evaluated <- .integration_make_solver(request = request)(breaks)
+        # Keep new values inside the envelope of the monotone stored grid.
+        left <- findInterval(breaks, edges, all.inside = TRUE)
+        survival[unknown] <- pmin(grid_survival[left], pmax(grid_survival[left + 1L], evaluated))
+      }
+    }
+    if (!anyNA(survival)) {
+      zero <- interval_breaks == 0
+      if (right) zero[-1L] <- FALSE else zero[length(zero)] <- FALSE
+      survival[zero] <- 1
+      return(-diff(cummin(survival)))
+    }
+  }
+
+  if (identical(interval_breaks, c(-Inf, Inf))) return(1)
+
+  direct_probs <- .integration_direct_interval_probs(entry, interval_breaks, normalize = FALSE, right = right)
+  if (!is.null(direct_probs)) return(direct_probs)
+  request <- .qc_metric_distribution_request(dist)
+  if (is.null(request))
+    stop("This integration metric distribution does not expose interval probabilities.")
 
   .integration_interval_probs_from_entry(
     entry = entry,
     interval_breaks = interval_breaks,
-    metric = dist$metric,
-    prior = context$prior,
-    cached_state = context$cached_state,
-    LSL = context$LSL,
-    USL = context$USL,
-    target = context$target,
-    sigma_level = context$sigma_level,
-    request = request
+    request = request,
+    normalize = FALSE
   )
 }
 
@@ -406,8 +428,10 @@
   if (!is.null(samples)) return(mean(samples >= lower & samples <= upper))
   if (is.list(entry) && identical(entry$degenerate$type, "point"))
     return(as.numeric(entry$degenerate$value >= lower && entry$degenerate$value <= upper))
-  if (lower == upper) return(0)
+  if (lower == upper)
+    return(if (dist$metric == "PPM" && lower == 0) entry$mass_nonpositive %||% 0 else 0)
   if (identical(lower, -Inf) && identical(upper, Inf)) return(1)
+  if (dist$metric == "PPM") return(.qc_metric_distribution_interval_probs(dist, c(lower, upper)))
   breaks <- sort(unique(c(-Inf, lower, upper, Inf)))
   probabilities <- .qc_metric_distribution_interval_probs(dist, breaks)
   sum(probabilities[head(breaks, -1L) >= lower & tail(breaks, -1L) <= upper])
@@ -428,7 +452,7 @@
 
 .qc_metric_distributions_summary_table <- function(distributions, ci_level) {
   rows <- lapply(distributions, function(dist) {
-    stats <- .qc_metric_distribution_stats(dist, ci_level = ci_level)
+    stats <- .qc_metric_distribution_stats(dist)
     interval <- .qc_metric_distribution_interval(
       dist,
       ci = "central",

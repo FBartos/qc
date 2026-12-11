@@ -21,6 +21,7 @@ A numeric vector of predictive samples.
 \description{
 Works for both \code{"mcmc"} and \code{"integration"} methods.  For MCMC
 fits the existing Stan samples are reused.  For integration fits with a
-conjugate NIG prior the posterior parameters are computed analytically and
-\code{n_samples} draws are generated from the NIG predictive.
+conjugate NIG prior, draws are generated from the NIG predictive.
+For prior-only integration fits with proper independent priors,
+draws are generated from the specified priors and likelihood.
 }

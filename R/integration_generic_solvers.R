@@ -227,6 +227,16 @@ make_solver.PriorGeneric <- function(data, LSL, USL, prior, metric = "Cpk",
   Z <- cached_state$Z
   int_2d <- cached_state$int_2d
 
+  if (metric == "PPM") {
+    return(.ppm_survival(function(c) {
+      constraint <- .ppm_constraint(c, LSL, USL)
+      cap <- constraint$sigma_max
+      below_mu <- function(sigma) list(lower = -Inf, upper = constraint$bounds(sigma)$lower)
+      above_mu <- function(sigma) list(lower = constraint$bounds(sigma)$upper, upper = Inf)
+      (int_2d(Inf, NULL, s_lower = cap) + int_2d(cap, below_mu) + int_2d(cap, above_mu)) / Z
+    }))
+  }
+
   # Return closure
   function(c) {
     if (!.metric_can_be_negative(metric) && c <= 0) return(1.0)
@@ -253,14 +263,14 @@ make_solver.PriorGeneric <- function(data, LSL, USL, prior, metric = "Cpk",
   list(nodes = eig$values[ord], weights = 2 * eig$vectors[1, ord]^2)
 }
 
-# Composite Gauss-Legendre rule on [0, 1] with equal-width panels.
-.composite_gauss_legendre_unit <- function(panels, k = 10L) {
-  rule <- .gauss_legendre_rule(k)
-  edges <- seq(0, 1, length.out = panels + 1L)
+# Composite Gauss-Legendre rule on [0, 1] or explicit panel edges.
+.composite_gauss_legendre_unit <- function(panels, k = 10L,
+                                          edges = seq(0, 1, length.out = panels + 1L),
+                                          rule = .gauss_legendre_rule(k)) {
   half <- diff(edges) / 2
   mid <- edges[-1L] - half
   list(
-    nodes = as.vector(outer(rule$nodes, half) + rep(mid, each = k)),
+    nodes = as.vector(outer(rule$nodes, half) + rep(mid, each = length(rule$nodes))),
     weights = as.vector(outer(rule$weights, half))
   )
 }
@@ -472,15 +482,16 @@ make_solver.PriorGeneric <- function(data, LSL, USL, prior, metric = "Cpk",
     out
   }
 
-  int_2d <- function(s_lim, m_fn, g = NULL) {
+  int_2d <- function(s_lim, m_fn, g = NULL, s_lower = 0) {
     t_top <- if (is.finite(s_lim)) {
       if (s_lim > 0) min(t_hi, log(s_lim)) else -Inf
     } else {
       t_hi
     }
-    if (!(t_top > t_lo)) return(0)
-    span <- t_top - t_lo
-    t_nodes <- t_lo + span * rule_t$nodes
+    t_bottom <- max(t_lo, log(s_lower))
+    if (!(t_top > t_bottom)) return(0)
+    span <- t_top - t_bottom
+    t_nodes <- t_bottom + span * rule_t$nodes
     sigma_nodes <- exp(t_nodes)
     sum(span * rule_t$weights * sigma_nodes * int_mu(sigma_nodes, m_fn, g))
   }
@@ -743,8 +754,8 @@ precompute_generic_state <- function(data, prior, cached_state = NULL) {
   }
 
   # cubature 2D integration with fully vectorized interface
-  int_2d <- function(s_lim, m_fn, g = NULL) {
-    integrate_box(mu_lower, mu_upper, sigma_lower, sigma_upper, s_lim, m_fn, g)
+  int_2d <- function(s_lim, m_fn, g = NULL, s_lower = 0) {
+    integrate_box(mu_lower, mu_upper, max(sigma_lower, s_lower), sigma_upper, s_lim, m_fn, g)
   }
 
   unconstrained_mu_box <- function(s) {

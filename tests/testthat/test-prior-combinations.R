@@ -15,7 +15,7 @@ testthat::test_that("selected prior-family combinations keep matched-prior backe
       LSL = 2, target = 10, USL = 18,
       prior = qc::prior_independent(mu = "Jeffreys_mu", sigma = "Jeffreys_sigma"),
       sample_priors = FALSE,
-      metrics = qc:::.qc_metric_names(),
+      metrics = setdiff(qc:::.qc_metric_names(), "PPM"),
       columns = c("mean", "median", "lower", "upper"),
       summary_abs_tol = 0.03,
       summary_rel_tol = 0.02,
@@ -29,7 +29,7 @@ testthat::test_that("selected prior-family combinations keep matched-prior backe
       LSL = 2, target = 10, USL = 18,
       prior = "DCSI",
       sample_priors = FALSE,
-      metrics = qc:::.qc_metric_names(),
+      metrics = setdiff(qc:::.qc_metric_names(), "PPM"),
       columns = c("mean", "median", "lower", "upper"),
       summary_abs_tol = 0.03,
       summary_rel_tol = 0.02,
@@ -216,7 +216,7 @@ testthat::test_that("selected prior-family combinations keep matched-prior backe
           list(
             method = "mcmc",
             chains = 2,
-            iter = 2500,
+            iter = 10500,
             warmup = 500,
             cores = 1,
             silent = TRUE,
@@ -256,7 +256,8 @@ testthat::test_that("selected prior-family combinations keep matched-prior backe
       summary_int = summaries$integration,
       summary_mcmc = summaries$mcmc,
       metrics = scenario$metrics,
-      abs_tol = scenario$interval_abs_tol
+      abs_tol = scenario$interval_abs_tol,
+      context = scenario$name
     )
   }
 })

@@ -39,6 +39,13 @@
 #' \code{prior_semi_conjugate()} for joint priors on the mean and standard
 #' deviation. With MCMC, joint priors defined by R log-density functions need
 #' their \code{bayestools_priors}.
+#' For constant observations at a specification limit, the integrated PPM
+#' posterior uses the limit as the process standard deviation approaches zero.
+#' If \eqn{k_n} is the posterior mean precision parameter, the limiting PPM
+#' divided by one million has the distribution \eqn{\Phi(Z/\sqrt{k_n})},
+#' with \eqn{Z} standard normal. Its mean is 500,000 PPM. At exactly zero
+#' standard deviation the process and posterior predictive observations are
+#' on the specification limit, which is treated as conforming.
 #'
 #' @examples
 #' data("pistonrings", package = "qc")
@@ -594,6 +601,11 @@ bpc <- function(
   }
 
   if (is_integration) {
+    old_limits <- .qc_metrics_limits(object$metrics)
+    reuse_ppm <- if (identical(as.numeric(limits$LSL), as.numeric(old_limits$LSL)) &&
+                     identical(as.numeric(limits$USL), as.numeric(old_limits$USL))) {
+      object$integration_result$results$PPM
+    }
     prior <- .bpc_query_prior(
       object = object,
       limits = limits
@@ -607,7 +619,8 @@ bpc <- function(
       target = limits$target,
       prior = prior,
       sigma = sigma,
-      cached_state = object$integration_result$cached_state
+      cached_state = object$integration_result$cached_state,
+      reuse_ppm = reuse_ppm
     )
 
     return(list(

@@ -104,10 +104,14 @@ expect_summary_columns_close <- function(summary_int,
 expect_interval_summary_close <- function(summary_int,
                                           summary_mcmc,
                                           metrics,
-                                          abs_tol) {
+                                          abs_tol,
+                                          context = "") {
   rows_int <- summary_metric_rows(summary_int$interval_summary, metrics)
   rows_mcmc <- summary_metric_rows(summary_mcmc$interval_summary, metrics)
   probability_columns <- setdiff(names(rows_int), "metric")
+  if (nzchar(context)) {
+    context <- paste0(context, ", ")
+  }
 
   for (column in probability_columns) {
     actual <- stats::setNames(rows_int[[column]], rows_int$metric)
@@ -117,7 +121,7 @@ expect_interval_summary_close <- function(summary_int,
       actual = actual,
       expected = expected,
       abs_tol = abs_tol,
-      context = sprintf("interval column `%s`", column)
+      context = sprintf("%sinterval column `%s`", context, column)
     )
   }
 }
