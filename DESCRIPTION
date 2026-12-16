@@ -3,7 +3,7 @@ Title: Frequentist and Bayesian Tools for Quality Control
 Version: 0.1.0
 Authors@R: c(
     person("Don", "van den Bergh",    role = c("aut", "cre"),
-      email = "d.vandenbergh@uva.nl",   comment = c(ORCID = "0000-0002-9838-7308")),
+      email = "D.vandenBergh@tilburguniversity.edu",   comment = c(ORCID = "0000-0002-9838-7308")),
     person("František", "Bartoš",     role = c("aut"),
       email   = "f.bartos96@gmail.com", comment = c(ORCID = "0000-0002-0018-5573"))
     )
