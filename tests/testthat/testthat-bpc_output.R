@@ -34,7 +34,7 @@ testthat::test_that("custom and support intervals pass through the plotting help
     target = 0.5,
     USL = 6,
     distribution = "t",
-    prior = prior_independent(nu = prior("exp", list(rate = 1 / 30), list(lower = 2, upper = Inf))),
+    prior = prior_independent(),
     method = "mcmc",
     chains = 1,
     iter = 800,

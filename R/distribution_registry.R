@@ -40,7 +40,7 @@
       prior_defaults = list(
         mu = "Jeffreys_mu",
         sigma = "Jeffreys_sigma",
-        nu = "uniform_nu"
+        nu = BayesTools::prior("exp", list(rate = 1 / 30))
       ),
       s3_methods = list(
         percentiles = "samples_to_percentiles",

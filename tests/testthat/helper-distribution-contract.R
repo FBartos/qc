@@ -58,8 +58,8 @@ distribution_contract_cached_state <- function(distribution) {
 distribution_contract_mcmc_args <- function(seed) {
   list(
     chains = 1,
-    iter = 500,
-    warmup = 200,
+    iter = 1200,
+    warmup = 400,
     cores = 1,
     silent = TRUE,
     seed = seed
@@ -67,7 +67,7 @@ distribution_contract_mcmc_args <- function(seed) {
 }
 
 distribution_contract_nu_prior <- function() {
-  qc::prior("exp", list(rate = 1 / 30), list(lower = 2, upper = Inf))
+  qc::prior("exp", list(rate = 1 / 10))
 }
 
 # Keep the supported matrix explicit so distribution/backend additions land here

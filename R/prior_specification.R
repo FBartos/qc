@@ -106,7 +106,10 @@ prior_unit_information <- function(n0 = 1) {
 #'
 #' @param mu Prior for the location parameter.
 #' @param sigma Prior for the process standard deviation parameter.
-#' @param nu Prior for the Student-t degrees-of-freedom parameter.
+#' @param nu Prior for the Student-t degrees of freedom. Continuous priors
+#' apply to \eqn{\nu - 2} restricted to positive values. The default is
+#' \code{BayesTools::prior("exp", list(rate = 1 / 30))}. A point prior fixes
+#' \eqn{\nu} directly at a finite value greater than 2.
 #' @param ... Additional named distribution-specific parameter priors.
 #' @return A prior specification object.
 #' @export

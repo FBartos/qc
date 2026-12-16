@@ -31,8 +31,10 @@
 #' Priors are specified through the single \code{prior} argument and are
 #' independent of \code{method}. The default \code{prior = "DCSI"} resolves to
 #' a conjugate Normal-Inverse-Gamma prior on the mean and standard deviation,
-#' centered at the midpoint of the specification limits; the Student-t degrees
-#' of freedom use their default prior. When \code{method} is omitted, the normal
+#' centered at the midpoint of the specification limits. For the Student-t
+#' likelihood, the default prior on \eqn{\nu - 2} is exponential with rate
+#' \eqn{1/30}, so the prior mean of the degrees of freedom is 32.
+#' When \code{method} is omitted, the normal
 #' likelihood uses \code{method = "integration"} and other likelihoods use MCMC.
 #' Use \code{prior_independent()} for custom parameter-wise priors, or
 #' \code{prior_conjugate()}, \code{prior_joint()}, and
@@ -291,7 +293,7 @@ bpc <- function(
   }
 
   if (is.character(prior)) {
-    return(!prior %in% c("Jeffreys_mu", "Jeffreys_sigma", "uniform_nu"))
+    return(!prior %in% c("Jeffreys_mu", "Jeffreys_sigma"))
   }
 
   if (inherits(prior, "PriorConjugate")) {

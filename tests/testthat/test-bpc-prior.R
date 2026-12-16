@@ -97,7 +97,20 @@ test_that("omitted priors resolve to DCSI for every method and distribution", {
     expect_s3_class(resolved$stan_prior_map$mu, "qc_stan_prior")
     expect_s3_class(resolved$stan_prior_map$sigma, "qc_stan_prior")
   }
-  expect_identical(resolved$stan_prior_map$nu, "uniform_nu")
+  nu <- qc:::.stan_distribution("nu", resolved$stan_prior_map$nu, sample_priors = TRUE)
+  expect_equal(nu$prior_type_nu, 9)
+  expect_equal(nu$prior_parameters_nu, c(1 / 30, 999, 999))
+  expect_equal(nu$bounds_type_nu, c(1, 0))
+  expect_equal(nu$bounds_nu, c(0, 999))
+})
+
+test_that("Student-t continuous priors apply to nu - 2 and point priors fix nu directly", {
+  encode <- function(p) qc:::.stan_distribution("nu", p, sample_priors = FALSE)
+  expect_equal(encode(prior("normal", list(0, 1)))$bounds_nu, c(0, 999))
+  expect_equal(encode(prior("exp", list(1), list(2, Inf)))$bounds_nu, c(2, 999))
+  expect_error(encode(prior("normal", list(0, 1), list(-Inf, 0))), "positive support")
+  expect_equal(as.numeric(encode(prior("point", list(7)))$fixed_nu), 7)
+  expect_error(encode(prior("point", list(2))), "greater than 2")
 })
 
 test_that("joint priors map to the integration density for Stan", {
@@ -185,6 +198,19 @@ test_that("MCMC with DCSI matches the analytic Normal-Inverse-Gamma posterior", 
   check_moments(prior_fit, prior$mu0, prior$alpha0, prior$beta0)
 })
 
+test_that("Student-t prior draws follow the default shifted exponential", {
+  skip_on_cran()
+  fit <- bpc(
+    c(1, 2, 3), LSL = 0, target = 2, USL = 4, distribution = "t",
+    sample_priors = TRUE, chains = 2, iter = 1500, warmup = 500, seed = 1, silent = TRUE
+  )
+  draws <- rstan::extract(fit$stanfit, pars = "nu")
+  expect_true(all(draws$nu > 2))
+  expect_lt(min(draws$nu), 3)
+  se <- rstan::summary(fit$stanfit, pars = "nu")$summary["nu", "se_mean"]
+  expect_lt(abs(mean(draws$nu) - 32), 5 * se)
+})
+
 test_that("Student-t MCMC fits accept DCSI and joint priors", {
   skip_on_cran()
   set.seed(1)
@@ -192,7 +218,7 @@ test_that("Student-t MCMC fits accept DCSI and joint priors", {
   for (prior in list("DCSI", "unit_information", prior_conjugate(mu0 = 2, k0 = 1, alpha0 = 2, beta0 = 1))) {
     fit <- bpc(
       x, LSL = 0, target = 2, USL = 4, distribution = "t",
-      prior = prior, chains = 1, iter = 1000, warmup = 500, seed = 1, silent = TRUE
+      prior = prior, chains = 2, iter = 1500, warmup = 500, seed = 1, silent = TRUE
     )
     expect_equal(fit$method, "mcmc")
     expect_true(all(is.finite(coef(fit))))
@@ -362,7 +388,7 @@ test_that("prior-map validation is generic across registered prior parameters", 
   proper_map <- list(
     mu = prior("normal", list(0, 1)),
     sigma = prior("gamma", list(2, 1)),
-    nu = prior("exp", list(rate = 1 / 30), list(lower = 2, upper = Inf))
+    nu = prior("exp", list(rate = 1 / 30))
   )
 
   expect_silent(
@@ -375,7 +401,7 @@ test_that("prior-map validation is generic across registered prior parameters", 
   )
 
   improper_map <- proper_map
-  improper_map$nu <- "uniform_nu"
+  improper_map$nu <- prior("uniform", list(0, Inf))
   expect_error(
     qc:::.validate_bpc_prior_configuration(
       method = "mcmc",

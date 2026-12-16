@@ -11,7 +11,10 @@ prior_independent(mu, sigma, nu, ...)
 
 \item{sigma}{Prior for the process standard deviation parameter.}
 
-\item{nu}{Prior for the Student-t degrees-of-freedom parameter.}
+\item{nu}{Prior for the Student-t degrees of freedom. Continuous priors
+apply to \eqn{\nu - 2} restricted to positive values. The default is
+\code{BayesTools::prior("exp", list(rate = 1 / 30))}. A point prior fixes
+\eqn{\nu} directly at a finite value greater than 2.}
 
 \item{...}{Additional named distribution-specific parameter priors.}
 }

@@ -145,7 +145,7 @@ testthat::test_that("distribution registry centralizes supported methods and par
   )
   testthat::expect_equal(
     qc:::.qc_distribution_prior_defaults("t"),
-    list(mu = "Jeffreys_mu", sigma = "Jeffreys_sigma", nu = "uniform_nu")
+    list(mu = "Jeffreys_mu", sigma = "Jeffreys_sigma", nu = prior("exp", list(rate = 1 / 30)))
   )
   testthat::expect_true(qc:::.qc_distribution_supports_parameter("t", "nu", type = "prior"))
   testthat::expect_false(qc:::.qc_distribution_supports_parameter("normal", "nu", type = "prior"))
@@ -163,7 +163,7 @@ testthat::test_that("distribution registry normalizes independent prior maps fro
   t_defaults <- qc:::.qc_distribution_prior_map("t")
   testthat::expect_equal(
     t_defaults,
-    list(mu = "Jeffreys_mu", sigma = "Jeffreys_sigma", nu = "uniform_nu")
+    list(mu = "Jeffreys_mu", sigma = "Jeffreys_sigma", nu = prior("exp", list(rate = 1 / 30)))
   )
 
   nu_prior <- prior("exp", list(rate = 1 / 30), list(lower = 2, upper = Inf))

@@ -83,7 +83,7 @@ set_control             <- function(adapt_delta = 0.80, max_treedepth = 15){
   out <- list()
 
   # special handling of the Jeffreys priors pseudo-distributions
-  if(parameter %in% c("mu", "sigma", "nu") && is.character(prior) && prior %in% c("Jeffreys_mu", "Jeffreys_sigma", "uniform_nu")){
+  if(parameter %in% c("mu", "sigma") && identical(prior, paste0("Jeffreys_", parameter))){
 
     if (sample_priors)
       stop("Improper prior distributions cannot be sampled from with `sample_priors = TRUE`")
@@ -94,21 +94,18 @@ set_control             <- function(adapt_delta = 0.80, max_treedepth = 15){
     out[[paste0("prior_type_", parameter)]] <- switch(
       prior,
       "Jeffreys_mu"     = 98,
-      "Jeffreys_sigma"  = 99,
-      "uniform_nu"      = 98
+      "Jeffreys_sigma"  = 99
     )
 
     out[[paste0("bounds_", parameter)]]      <- switch(
       prior,
       "Jeffreys_mu"     = c(999, 999),
-      "Jeffreys_sigma"  = c(0,   999),
-      "uniform_nu"      = c(0,   999)
+      "Jeffreys_sigma"  = c(0,   999)
     )
     out[[paste0("bounds_type_", parameter)]] <- switch(
       prior,
       "Jeffreys_mu"     = c(0, 0),
-      "Jeffreys_sigma"  = c(1, 0),
-      "uniform_nu"      = c(1, 0)
+      "Jeffreys_sigma"  = c(1, 0)
     )
 
     out[[paste0("prior_parameters_", parameter)]] <- c(999, 999, 999)
@@ -130,6 +127,18 @@ set_control             <- function(adapt_delta = 0.80, max_treedepth = 15){
     out[[paste0("prior_parameters_", parameter)]] <- prior$parameters
 
     return(out)
+  }
+
+  if (parameter == "nu") {
+    if (is.prior.point(prior)) {
+      nu <- prior$parameters$location
+      if (!is.finite(nu) || nu <= 2)
+        stop("Fixed Student-t degrees of freedom must be finite and greater than 2.", call. = FALSE)
+    } else if (is.prior.simple(prior)) {
+      prior$truncation$lower <- max(0, prior$truncation$lower)
+      if (prior$truncation$upper <= prior$truncation$lower)
+        stop("The prior for nu - 2 must have positive support.", call. = FALSE)
+    }
   }
 
   if (parameter == "sigma") {
