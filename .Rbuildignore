@@ -20,3 +20,5 @@
 ^src$
 ^\.git$
 ^\.github$
+^.*\.code-workspace$
+^dev$
