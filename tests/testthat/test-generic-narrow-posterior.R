@@ -66,6 +66,12 @@ generic_narrow_reference <- function(x, log_prior, LSL, USL, target,
   list(stats = stats, log_norm = log_norm)
 }
 
+narrow_reference <- function(name, x) {
+  get_backend_test_fixture(paste0("generic-narrow-reference-", name), function() {
+    generic_narrow_reference(x, generic_narrow_log_prior(), 24.95, 25.05, 25)
+  })
+}
+
 generic_narrow_stats <- function(x, k, metric) {
   prior <- prior_joint(generic_narrow_log_prior(k))
   res <- analyze_capability_integration(
@@ -79,9 +85,7 @@ test_that("generic posterior normalization matches a brute-force grid for narrow
   data <- generic_narrow_data()
   for (name in names(data)) {
     x <- data[[name]]
-    ref <- generic_narrow_reference(
-      x, generic_narrow_log_prior(), 24.95, 25.05, 25
-    )
+    ref <- narrow_reference(name, x)
     state <- precompute_generic_state(x, prior_joint(generic_narrow_log_prior()))
     # Absolute error on the log scale, i.e. relative error of the normalizer.
     expect_lt(abs(log(state$Z) + state$h_max - ref$log_norm), 1e-4)
@@ -92,9 +96,7 @@ test_that("generic posterior moments and quantiles match a brute-force grid for 
   data <- generic_narrow_data()
   for (name in names(data)) {
     x <- data[[name]]
-    ref <- generic_narrow_reference(
-      x, generic_narrow_log_prior(), 24.95, 25.05, 25
-    )$stats
+    ref <- narrow_reference(name, x)$stats
     for (metric in c("Cp", "Cpu", "Cpl", "Cpk", "Cpm", "Cpc")) {
       moments <- compute_metric_moments(
         x, 24.95, 25.05, prior_joint(generic_narrow_log_prior()),

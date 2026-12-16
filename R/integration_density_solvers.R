@@ -96,6 +96,19 @@ make_density_solver <- function(data, LSL, USL, prior, metric = "Cpk",
   }
 }
 
+.repeat_each <- function(x, n) {
+  rep.int(x, rep.int(n, length(x)))
+}
+
+.contour_log_joint <- function(log_joint, mu, sigma) {
+  valid <- is.finite(mu) & is.finite(sigma) & sigma > 0
+  if (all(valid)) return(log_joint(as.vector(mu), as.vector(sigma)))
+
+  vals <- rep(-Inf, length(mu))
+  if (any(valid)) vals[valid] <- log_joint(mu[valid], sigma[valid])
+  vals
+}
+
 .contour_rules <- function() {
   list(
     rule = .composite_gauss_legendre_unit(3L, 10L),
@@ -115,7 +128,7 @@ make_density_solver <- function(data, LSL, USL, prior, metric = "Cpk",
   n_contours <- length(center)
 
   column_grid <- function(unit, from, to) {
-    outer(unit, to - from) + rep(from, each = length(unit))
+    outer(unit, to - from) + .repeat_each(from, length(unit))
   }
   best_row <- function(vals) {
     max.col(t(pmax(vals, -.Machine$double.xmax)), ties.method = "first")
@@ -181,9 +194,9 @@ make_density_solver <- function(data, LSL, USL, prior, metric = "Cpk",
     limit <- if (direction > 0) t_upper else t_lower
     clamp <- if (direction > 0) pmin else pmax
     t_reach <- clamp(
-      rep(mode, each = length(reach_offsets)) +
+      .repeat_each(mode, length(reach_offsets)) +
         direction * reach_offsets,
-      rep(limit, each = length(reach_offsets))
+      .repeat_each(limit, length(reach_offsets))
     )
     dim(t_reach) <- c(length(reach_offsets), length(on_support))
     log_kernel(t_reach, on_support)
@@ -196,7 +209,7 @@ make_density_solver <- function(data, LSL, USL, prior, metric = "Cpk",
   reach_of_drop <- function(direction, scan, log_drop, passes) {
     limit <- if (direction > 0) t_upper else t_lower
     clamp <- if (direction > 0) pmin else pmax
-    above <- scan > rep(height - log_drop, each = length(reach_offsets))
+    above <- scan > .repeat_each(height - log_drop, length(reach_offsets))
     last <- max.col(t(above * seq_along(reach_offsets)), ties.method = "first")
     inside <- ifelse(above[cbind(last, seq_along(last))], reach_offsets[last], 0)
     outside <- reach_offsets[pmin(last + 1L, length(reach_offsets))]
@@ -229,9 +242,9 @@ make_density_solver <- function(data, LSL, USL, prior, metric = "Cpk",
 
   side_mass <- function(direction, rule, reach, scale) {
     side <- .geometric_side_rule(rule, reach, scale)
-    t_nodes <- rep(mode, each = nrow(side$offsets)) + direction * side$offsets
+    t_nodes <- .repeat_each(mode, nrow(side$offsets)) + direction * side$offsets
     scaled <- exp(log_kernel(t_nodes, on_support) -
-                    rep(height, each = nrow(side$offsets)))
+                    .repeat_each(height, nrow(side$offsets)))
     colSums(scaled * side$weights)
   }
   peak_mass <- function(rule) {
@@ -317,14 +330,9 @@ make_density_solver <- function(data, LSL, USL, prior, metric = "Cpk",
 
     log_kernel <- function(t, index) {
       sigma <- exp(t)
-      mu <- intercept + rep(contour_slope[index], each = nrow(t)) * sigma
-      vals <- matrix(-Inf, nrow(t), ncol(t))
-      valid <- is.finite(mu) & is.finite(sigma) & sigma > 0
-      if (any(valid)) {
-        # The second sigma factor is d sigma / d log(sigma).
-        vals[valid] <- log_joint(mu[valid], sigma[valid]) +
-          log(sigma_level) + 2 * t[valid]
-      }
+      mu <- intercept + .repeat_each(contour_slope[index], nrow(t)) * sigma
+      # The second sigma factor is d sigma / d log(sigma).
+      vals <- .contour_log_joint(log_joint, mu, sigma) + log(sigma_level) + 2 * t
       vals[!is.finite(vals)] <- -Inf
       vals
     }
@@ -410,15 +418,11 @@ make_density_solver <- function(data, LSL, USL, prior, metric = "Cpk",
 
     log_kernel <- function(t, index) {
       z <- exp(t)
-      c_mat <- rep(c[index], each = nrow(t))
+      c_mat <- .repeat_each(c[index], nrow(t))
       sigma <- sigma_of_z(z, c_mat)
-      vals <- matrix(-Inf, nrow(t), ncol(t))
-      valid <- is.finite(z) & is.finite(sigma) & sigma > 0
-      if (any(valid)) {
-        mu <- target + direction * sigma[valid] * z[valid]
-        vals[valid] <- log_joint(mu, sigma[valid]) +
-          2 * log(sigma[valid]) - log(c_mat[valid]) + t[valid]
-      }
+      mu <- target + direction * sigma * z
+      vals <- .contour_log_joint(log_joint, mu, sigma) +
+        2 * log(sigma) - log(c_mat) + t
       vals[!is.finite(vals)] <- -Inf
       vals
     }
@@ -965,9 +969,9 @@ make_density_solver.PriorSemiConjugateSigma <- function(data, LSL, USL, prior,
       # A Cp contour is the line sigma = sigma_c, which runs along mu.
       log_kernel <- function(t, index) {
         mu <- mu_mode + mu_scale * t
-        sigma <- rep(sigma_c[index], each = nrow(t))
+        sigma <- .repeat_each(sigma_c[index], nrow(t))
         vals <- semi_sigma_log_joint(as.vector(mu), sigma) +
-          rep(log_jacobian[index], each = nrow(t)) + log(mu_scale)
+          .repeat_each(log_jacobian[index], nrow(t)) + log(mu_scale)
         vals[!is.finite(vals)] <- -Inf
         matrix(vals, nrow(t), ncol(t))
       }

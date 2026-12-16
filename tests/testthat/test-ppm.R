@@ -327,3 +327,18 @@ test_that("all four PPM integration geometries agree with independent posterior 
     expect_lt(max(abs(survival - reference)), .007)
   }
 })
+
+test_that("PPM bounds match full bisection throughout the probability range", {
+  for (ppm in c(1e-200, 1e-6, 1, 5e5, 1e6 - 2e-10)) {
+    p <- ppm / 1e6
+    lo <- qnorm(p / 2)
+    z <- -lo + c(1e-6, 0.1, 1, 10, 100)
+    sigma <- 1 / z
+    root <- qc:::.bisect_vec(rep(lo, length(z)), rep(qnorm(p), length(z)), function(x) {
+      pnorm(x) + pnorm(-2 / sigma - x) <= p
+    }, n = 28L)
+    bounds <- qc:::.ppm_constraint(ppm, -1, 1)$bounds(sigma)
+    expect_identical(bounds$upper, 1 + sigma * root)
+    expect_identical(bounds$lower, -bounds$upper)
+  }
+})

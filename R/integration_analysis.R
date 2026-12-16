@@ -771,6 +771,10 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
     ))
   }
 
+  if (inherits(prior, "PriorGeneric") && !inherits(cached_state, "qc_generic_cached_state")) {
+    request$cached_state <- precompute_generic_state(data, prior, cached_state)
+  }
+
   if (metric == "PPM" && (is.null(case_info$degenerate) || case_info$degenerate$type == "ppm_boundary")) {
     S <- .integration_make_solver(request = request)
     moments <- .integration_compute_metric_moments(request = request)
@@ -828,6 +832,7 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
 
   # Negative-support metrics need explicit lower-tail coverage only when the
   # moment-based bound still leaves visible mass to its left.
+  S_fn <- NULL
   if (metric_can_be_negative || divergence_info$mean_divergent || x_end > 50) {
     try({
       S_fn <- .integration_make_solver(request = request)
@@ -886,8 +891,8 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
 
     # Without data the survival function is the less reliable of the two, as
     # its tails are cut off for diffuse priors, so it is only a fallback.
-    S <- NULL
-    if (!is_prior_only || result$n_failed > 0L) {
+    S <- S_fn
+    if (is.null(S) && (!is_prior_only || result$n_failed > 0L)) {
       S <- tryCatch(
         .integration_make_solver(request = request),
         error = function(e) NULL
@@ -907,10 +912,11 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
     # the mass in a few cells. The wide grid resolves both.
     too_coarse <- !is_prior_only && result$area > 0 &&
       max(result$pdf_vals * result$dx) > 0.02 * result$area
-    if (result$n_failed == 0L && !is_prior_only &&
-        (too_coarse || lost_mass(result))) {
+    missing_mass <- result$n_failed == 0L && !too_coarse && lost_mass(result)
+    if (result$n_failed == 0L && !is_prior_only && (too_coarse || missing_mass)) {
       wide <- density_grid(TRUE)
       if (wide$n_failed == 0L) result <- wide
+      if (too_coarse || wide$n_failed == 0L) missing_mass <- lost_mass(result)
     }
 
     grid_x <- result$grid_x
@@ -921,7 +927,7 @@ analyze_capability_integration <- function(data, LSL, USL, prior,
 
     # Rebuild the grid from the survival function when the density solver
     # could not evaluate some grid points or still misses mass.
-    if (!is.null(S) && (result$n_failed > 0L || lost_mass(result))) {
+    if (!is.null(S) && (result$n_failed > 0L || missing_mass)) {
       backend$S <- S
       backend$mode <- "survival"
       backend$can_use_density <- FALSE

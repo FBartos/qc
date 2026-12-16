@@ -231,8 +231,17 @@ make_solver.PriorGeneric <- function(data, LSL, USL, prior, metric = "Cpk",
     return(.ppm_survival(function(c) {
       constraint <- .ppm_constraint(c, LSL, USL)
       cap <- constraint$sigma_max
-      below_mu <- function(sigma) list(lower = -Inf, upper = constraint$bounds(sigma)$lower)
-      above_mu <- function(sigma) list(lower = constraint$bounds(sigma)$upper, upper = Inf)
+      # Both tails use the same sigma nodes under fixed quadrature.
+      last_sigma <- last_bounds <- NULL
+      below_mu <- function(sigma) {
+        last_sigma <<- sigma
+        last_bounds <<- constraint$bounds(sigma)
+        list(lower = -Inf, upper = last_bounds$lower)
+      }
+      above_mu <- function(sigma) {
+        bounds <- if (identical(sigma, last_sigma)) last_bounds else constraint$bounds(sigma)
+        list(lower = bounds$upper, upper = Inf)
+      }
       (int_2d(Inf, NULL, s_lower = cap) + int_2d(cap, below_mu) + int_2d(cap, above_mu)) / Z
     }))
   }
@@ -284,9 +293,8 @@ make_solver.PriorGeneric <- function(data, LSL, USL, prior, metric = "Cpk",
   log_ratio <- log(pmax(reach / scale, 1 + 1e-6))
   growth <- exp(outer(rule$nodes, log_ratio))
   list(
-    offsets = sweep(growth - 1, 2, reach / expm1(log_ratio), `*`),
-    weights = sweep(growth * rule$weights, 2,
-                    reach * log_ratio / expm1(log_ratio), `*`)
+    offsets = (growth - 1) * .repeat_each(reach / expm1(log_ratio), nrow(growth)),
+    weights = growth * rule$weights * .repeat_each(reach * log_ratio / expm1(log_ratio), nrow(growth))
   )
 }
 

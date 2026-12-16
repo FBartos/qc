@@ -15,6 +15,13 @@
   centered_z <- stats::qnorm(probability / 2)
   outer_z <- stats::qnorm(probability)
 
+  # When every bisection step moves the lower bound, all scales share this root.
+  steps <- 28L
+  last <- centered_z
+  for (i in seq_len(steps)) last <- last + (outer_z - last) / 2
+  last_probability <- stats::pnorm(last)
+  outer_root <- last + (outer_z - last) / 2
+
   # At fixed sigma the total tail probability increases with distance from the
   # specification midpoint. The one-tail and two-equal-tail cases bracket the root.
   bounds <- function(sigma) {
@@ -23,11 +30,17 @@
     lower <- upper <- numeric(length(sigma))
     if (any(feasible)) {
       z <- z[feasible]
-      lo <- rep(centered_z, length(z))
-      hi <- rep(outer_z, length(z))
-      root <- .bisect_vec(lo, hi, function(candidate) {
-        stats::pnorm(candidate) + stats::pnorm(-2 * z - candidate) <= probability
-      }, n = 28L)
+      # Bound each tail separately at its largest value along that path.
+      refine <- last_probability + stats::pnorm(-2 * z - centered_z) > probability
+      root <- rep(outer_root, length(z))
+      if (any(refine)) {
+        shift <- -2 * z[refine]
+        lo <- rep(centered_z, length(shift))
+        hi <- rep(outer_z, length(shift))
+        root[refine] <- .bisect_vec(lo, hi, function(candidate) {
+          stats::pnorm(candidate) + stats::pnorm(shift - candidate) <= probability
+        }, n = steps)
+      }
       offset <- sigma[feasible] * root
       lower[feasible] <- LSL - offset
       upper[feasible] <- USL + offset

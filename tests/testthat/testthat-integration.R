@@ -1,9 +1,20 @@
+summary_integration_fit <- function() {
+  get_backend_test_fixture("integration-summary", function() {
+    set.seed(1)
+    bpc(rnorm(100, 10, 2), LSL = 2, target = 10, USL = 18, method = "integration")
+  })
+}
+
+plot_integration_fit <- function() {
+  get_backend_test_fixture("integration-plot", function() {
+    set.seed(42)
+    bpc(rnorm(50, 10, 2), LSL = 4, target = 10, USL = 16, method = "integration")
+  })
+}
+
 testthat::test_that("integration method returns valid bpc object", {
 
-  set.seed(1)
-  x <- rnorm(100, 10, 2)
-
-  fit <- bpc(x, LSL = 2, target = 10, USL = 18, method = "integration")
+  fit <- summary_integration_fit()
 
   # Check object structure
   expect_s3_class(fit, "bpc")
@@ -261,10 +272,7 @@ testthat::test_that("semi-conjugate survival and interval probabilities agree wi
 
 testthat::test_that("integration method print and summary work", {
 
-  set.seed(1)
-  x <- rnorm(100, 10, 2)
-
-  fit <- bpc(x, LSL = 2, target = 10, USL = 18, method = "integration")
+  fit <- summary_integration_fit()
 
   # print should work
   expect_output(print(fit), "Bayesian Process Capability")
@@ -282,10 +290,7 @@ testthat::test_that("integration method print and summary work", {
 
 testthat::test_that("integration summary respects ci.level", {
 
-  set.seed(1)
-  x <- rnorm(100, 10, 2)
-
-  fit <- bpc(x, LSL = 2, target = 10, USL = 18, method = "integration")
+  fit <- summary_integration_fit()
 
   summary_95 <- summary(fit, ci.level = 0.95)$summary
   summary_50 <- summary(fit, ci.level = 0.50)$summary
@@ -321,10 +326,7 @@ testthat::test_that("integration method errors for t-distribution", {
 
 testthat::test_that("extract_samples errors for integration method", {
 
-  set.seed(1)
-  x <- rnorm(100, 10, 2)
-
-  fit <- bpc(x, LSL = 2, target = 10, USL = 18, method = "integration")
+  fit <- summary_integration_fit()
 
   expect_error(
     qc:::extract_samples(fit),
@@ -506,10 +508,7 @@ testthat::test_that("integration summary recomputes with new specification limit
 
 testthat::test_that("plot_density works for integration method", {
 
-  set.seed(42)
-  x <- rnorm(50, 10, 2)
-
-  fit <- bpc(x, LSL = 4, target = 10, USL = 16, method = "integration")
+  fit <- plot_integration_fit()
 
   # Basic plot should work
   p <- plot_density(fit)
@@ -591,10 +590,7 @@ testthat::test_that("plot_density handles sample-backed prior-only integration r
 
 testthat::test_that("extract_density_data works for integration method", {
 
-  set.seed(42)
-  x <- rnorm(50, 10, 2)
-
-  fit <- bpc(x, LSL = 4, target = 10, USL = 16, method = "integration")
+  fit <- plot_integration_fit()
 
   # Extract from bpc object
   df <- extract_density_data(fit)
@@ -617,10 +613,7 @@ testthat::test_that("extract_density_data works for integration method", {
 
 testthat::test_that("extract_point_estimates works for both methods", {
 
-  set.seed(42)
-  x <- rnorm(50, 10, 2)
-
-  fit_int <- bpc(x, LSL = 4, target = 10, USL = 16, method = "integration")
+  fit_int <- plot_integration_fit()
 
   # Extract density data first
   dfDensity <- extract_density_data(fit_int, what = c("Cp", "Cpk"))
@@ -679,10 +672,7 @@ testthat::test_that("extract_point_estimates preserves metric levels when infini
 
 testthat::test_that("extract_ci_data works for both methods", {
 
-  set.seed(42)
-  x <- rnorm(50, 10, 2)
-
-  fit_int <- bpc(x, LSL = 4, target = 10, USL = 16, method = "integration")
+  fit_int <- plot_integration_fit()
 
   # Extract density data first
   dfDensity <- extract_density_data(fit_int, what = c("Cp", "Cpk"))
@@ -705,10 +695,7 @@ testthat::test_that("extract_ci_data works for both methods", {
 
 testthat::test_that("extract_ci_data respects ci_level for integration results", {
 
-  set.seed(42)
-  x <- rnorm(50, 10, 2)
-
-  fit_int <- bpc(x, LSL = 4, target = 10, USL = 16, method = "integration")
+  fit_int <- plot_integration_fit()
   dfDensity <- extract_density_data(fit_int, what = c("Cp", "Cpk"))
 
   ci_central_95 <- qc:::extract_ci_data(

@@ -8,21 +8,34 @@ fit_capability_example <- function(x, limits = c(-2.4, 2.4), prior = "DCSI", sam
           prior = prior, method = "integration", sample_priors = sample_priors)
 }
 
+capability_measurements <- function(dataset) {
+  data <- get_backend_test_fixture("capability-measurements", function() {
+    read_capability_example("measurements")
+  })
+  data$value[data$dataset == dataset]
+}
+
+cumulative_example_fit <- function(dataset, n) {
+  get_backend_test_fixture(paste("cumulative", dataset, n), function() {
+    x <- capability_measurements(dataset)
+    limits <- if (dataset == "secom") c(5.5, 9.5) else c(-2.4, 2.4)
+    fit_capability_example(x[seq_len(n)], limits)
+  })
+}
+
 capability_example_counts <- function(n, updates) {
   unique(as.integer(round(seq(3, n, length.out = updates))))
 }
 
 test_that("Normal and SECOM examples reproduce capability tables and density values", {
-  measurements <- read_capability_example("measurements")
-  combined <- measurements$value[measurements$dataset == "combined"]
-  normal <- head(combined, 50L)
-  secom <- measurements$value[measurements$dataset == "secom"]
+  combined <- capability_measurements("combined")
+  secom <- capability_measurements("secom")
   fits <- list(
-    normal = fit_capability_example(normal),
-    combined = fit_capability_example(combined),
+    normal = cumulative_example_fit("combined", 50L),
+    combined = cumulative_example_fit("combined", length(combined)),
     unit_information = fit_capability_example(combined, prior = "unit_information"),
     jeffreys = fit_capability_example(combined, prior = "Jeffreys"),
-    secom = fit_capability_example(secom, limits = c(5.5, 9.5)),
+    secom = cumulative_example_fit("secom", length(secom)),
     normal_prior = fit_capability_example(NULL, sample_priors = TRUE)
   )
   expected_capability <- read_capability_example("capability")
@@ -53,12 +66,11 @@ test_that("Normal and SECOM examples reproduce capability tables and density val
 })
 
 test_that("cumulative Cpk estimates and interval probabilities match the Normal examples", {
-  measurements <- read_capability_example("measurements")
-  combined <- measurements$value[measurements$dataset == "combined"]
+  combined <- capability_measurements("combined")
   counts <- list(normal = capability_example_counts(50L, 5L),
                  combined = capability_example_counts(length(combined), 5L))
   sizes <- sort(unique(unlist(counts, use.names = FALSE)))
-  fits <- setNames(lapply(sizes, function(n) fit_capability_example(combined[seq_len(n)])), sizes)
+  fits <- setNames(lapply(sizes, cumulative_example_fit, dataset = "combined"), sizes)
   expected <- read_capability_example("sequential")
 
   for (case in names(counts)) {
@@ -97,8 +109,7 @@ reference_cpk_probability <- function(x, limits, threshold, mu0, k0, alpha0, bet
 }
 
 test_that("SECOM cumulative and sensitivity probabilities agree with conjugate quadrature", {
-  data <- read_capability_example("measurements")
-  secom <- data$value[data$dataset == "secom"]
+  secom <- capability_measurements("secom")
   limits <- c(5.5, 9.5)
   threshold <- 1.33
   counts <- capability_example_counts(length(secom), 20L)
@@ -111,7 +122,7 @@ test_that("SECOM cumulative and sensitivity probabilities agree with conjugate q
                               3 * (diff(limits) / (6 * 1.25))^2)
   }
 
-  fits <- lapply(counts, function(n) fit_capability_example(secom[seq_len(n)], limits))
+  fits <- lapply(counts, cumulative_example_fit, dataset = "secom")
   reference <- vapply(counts, function(n) dcsi_reference(secom[seq_len(n)]), numeric(1))
   actual <- data.frame(n = counts, probability = vapply(fits, probability, numeric(1)))
   expect_equal(actual, data.frame(n = counts, probability = reference), tolerance = 0.002)
