@@ -153,6 +153,17 @@ extract_ci_data <- function(obj, what, ci, ci_level, dfDensity,
         metric = factor(character(0), levels = what)
       ))
     }
+    if (name == "PPM" && !is.null(distributions[[name]]$entry$grid$mass)) {
+      grid <- distributions[[name]]$entry$grid
+      left <- pmax(grid$x_left, min(est$x))
+      right <- pmin(grid$x_right, max(est$x))
+      keep <- right > left
+      return(tibble::tibble(
+        x = as.numeric(rbind(left[keep], right[keep])),
+        y = rep(grid$density[keep], each = 2L),
+        metric = factor(name, levels = what)
+      ))
+    }
     xValues <- seq(min(est$x), max(est$x), length.out = 256)
     yValues <- listOfFuns[[name]](xValues)
     tibble::tibble(x = xValues, y = yValues, metric = factor(name, levels = what))
@@ -621,10 +632,17 @@ build_density_plot <- function(
 
 #' Plot density for the posterior distribution of one or more capability metrics
 #'
-#' @param obj An object of class `bpc`, `bpc_capability_metrics`, `bpc_summary`, `pc`, `pc_summary`, or `qc_integration_result`.
+#' @param obj An object of class `bpc`, `capability_metrics`, `bpc_summary`, `pc`, `pc_summary`, or `qc_integration_result`.
 #' @param ... Additional arguments passed to methods. For \code{bpc} and
 #'   \code{pc} objects this may include replacement \code{LSL}, \code{target},
-#'   and \code{USL} values.
+#'   and \code{USL} values. Use \code{what} to select metrics, \code{point_estimate}
+#'   to mark the mean, median or mode, and \code{ci} and \code{ci_level} to
+#'   display an interval and set its probability.
+#' @return A `ggplot` object showing posterior or bootstrap densities for
+#'   the requested capability metrics.
+#' @examples
+#' fit <- pc(1:20, LSL = 0, target = 10, USL = 20, samples = 100, seed = 1)
+#' plot_density(fit, what = "Cpk", ci = "central")
 #'
 #' @md
 #' @details

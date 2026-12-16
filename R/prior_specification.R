@@ -275,6 +275,13 @@ prior_semi_conjugate <- function(conjugate = c("mu", "sigma"), ...) {
   )
 }
 
+.positive_sigma_prior <- function(prior) {
+  prior$truncation$lower <- max(0, prior$truncation$lower)
+  if (prior$truncation$upper <= prior$truncation$lower)
+    stop("The prior for sigma must have positive support.", call. = FALSE)
+  prior
+}
+
 .resolve_independent_prior_map <- function(distribution, parameters) {
   prior_parameters <- .qc_distribution_parameter_names(distribution, type = "prior")
   unknown_parameters <- setdiff(names(parameters), prior_parameters)

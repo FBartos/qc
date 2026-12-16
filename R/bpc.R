@@ -19,7 +19,7 @@
 #' @param parallel whether to run chains in parallel, defaults to FALSE
 #' @param control a list of control settings for the Stan model, see \code{\link[rstan]{sampling}} for details, defaults to \code{set_control()}
 #' @param seed a random seed for reproducibility, defaults to NULL
-#' @param silent whether to suppress output during fitting, defaults to TRUE
+#' @param silent whether to hide Stan progress output. Diagnostic warnings are always shown.
 #' @param sigma the number of standard deviations to use for the capability metrics, defaults to 3
 #' @param sample_priors whether samples should be obtained from the prior distribution only (cannot be combined with improper prior distributions)
 #' @param ... additional arguments. When \code{x} is \code{NULL}, \code{mean},
@@ -46,6 +46,16 @@
 #' with \eqn{Z} standard normal. Its mean is 500,000 PPM. At exactly zero
 #' standard deviation the process and posterior predictive observations are
 #' on the specification limit, which is treated as conforming.
+#'
+#' Changing the specification limits in \code{summary()} or \code{plot_density()}
+#' keeps the fitted prior and posterior fixed. Refit with \code{bpc()} to
+#' recalibrate the DCSI prior to new limits.
+#'
+#' @return A \code{bpc} list with posterior distributions in \code{metrics},
+#'   their means in \code{coefficients}, and the resolved prior in
+#'   \code{prior_resolved}. The fit contains either \code{integration_result}
+#'   or a Stan fit in \code{stanfit}. With \code{sample_priors = TRUE}, the
+#'   distributions and means describe the prior.
 #'
 #' @examples
 #' data("pistonrings", package = "qc")
@@ -143,6 +153,10 @@ bpc <- function(
   # Dispatch based on method
   if (method == "integration") {
 
+    if (sample_priors && !is.null(seed) && .can_draw_independent_normal_prior(prior_info$prior)) {
+      BayesTools::check_int(seed, "seed")
+      set.seed(seed)
+    }
     int_result <- .bpc_fit_integration(
       distribution = distribution,
       data = prepared_data$raw_data, LSL = LSL, USL = USL, target = target,
@@ -524,7 +538,6 @@ bpc <- function(
   if(control[["silent"]]){
     model_call$refresh <- 0
     model_call$open_progress <- FALSE
-    model_call$show_messages <- FALSE
   }
 
   if(!is.null(control[["seed"]])){
@@ -532,7 +545,7 @@ bpc <- function(
     model_call$seed <- control[["seed"]]
   }
 
-  fit <- tryCatch(suppressWarnings(do.call(rstan::sampling, model_call)), error = function(e)e)
+  fit <- do.call(rstan::sampling, model_call)
   attr(fit, "distribution") <- distribution
 
   return(fit)
@@ -606,10 +619,7 @@ bpc <- function(
                      identical(as.numeric(limits$USL), as.numeric(old_limits$USL))) {
       object$integration_result$results$PPM
     }
-    prior <- .bpc_query_prior(
-      object = object,
-      limits = limits
-    )
+    prior <- object$prior_resolved %||% object$integration_result$prior
 
     int_result <- .bpc_fit_integration(
       distribution = object$distribution %||% "normal",
@@ -639,24 +649,6 @@ bpc <- function(
     ),
     integration_result = NULL
   )
-}
-
-.bpc_query_prior <- function(object, limits) {
-  prior_specification <- object$prior %||% object$prior_resolved
-  if (is.null(prior_specification)) {
-    return(NULL)
-  }
-
-  prior_info <- .resolve_bpc_prior(
-    prior = prior_specification,
-    distribution = object$distribution %||% "normal",
-    method = "integration",
-    LSL = limits$LSL,
-    USL = limits$USL,
-    cached_state = object$integration_result$cached_state
-  )
-
-  prior_info$prior
 }
 
 ### print and summary functions ----

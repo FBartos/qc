@@ -61,7 +61,7 @@ parameter-wise priors.}
 
 \item{seed}{a random seed for reproducibility, defaults to NULL}
 
-\item{silent}{whether to suppress output during fitting, defaults to TRUE}
+\item{silent}{whether to hide Stan progress output. Diagnostic warnings are always shown.}
 
 \item{sample_priors}{whether samples should be obtained from the prior distribution only (cannot be combined with improper prior distributions)}
 
@@ -71,6 +71,13 @@ parameter-wise priors.}
 \code{sd}, and \code{N} can be supplied instead of raw observations for
 \code{distribution = "normal"}. No other named arguments are accepted. The
 Student-t model requires raw observations in \code{x}.}
+}
+\value{
+A \code{bpc} list with posterior distributions in \code{metrics},
+their means in \code{coefficients}, and the resolved prior in
+\code{prior_resolved}. The fit contains either \code{integration_result}
+or a Stan fit in \code{stanfit}. With \code{sample_priors = TRUE}, the
+distributions and means describe the prior.
 }
 \description{
 Bayesian Process Capability
@@ -94,6 +101,10 @@ divided by one million has the distribution \eqn{\Phi(Z/\sqrt{k_n})},
 with \eqn{Z} standard normal. Its mean is 500,000 PPM. At exactly zero
 standard deviation the process and posterior predictive observations are
 on the specification limit, which is treated as conforming.
+
+Changing the specification limits in \code{summary()} or \code{plot_density()}
+keeps the fitted prior and posterior fixed. Refit with \code{bpc()} to
+recalibrate the DCSI prior to new limits.
 }
 \examples{
 data("pistonrings", package = "qc")

@@ -7,11 +7,17 @@
 plot_density(obj, ...)
 }
 \arguments{
-\item{obj}{An object of class \code{bpc}, \code{bpc_capability_metrics}, \code{bpc_summary}, \code{pc}, \code{pc_summary}, or \code{qc_integration_result}.}
+\item{obj}{An object of class \code{bpc}, \code{capability_metrics}, \code{bpc_summary}, \code{pc}, \code{pc_summary}, or \code{qc_integration_result}.}
 
 \item{...}{Additional arguments passed to methods. For \code{bpc} and
 \code{pc} objects this may include replacement \code{LSL}, \code{target},
-and \code{USL} values.}
+and \code{USL} values. Use \code{what} to select metrics, \code{point_estimate}
+to mark the mean, median or mode, and \code{ci} and \code{ci_level} to
+display an interval and set its probability.}
+}
+\value{
+A \code{ggplot} object showing posterior or bootstrap densities for
+the requested capability metrics.
 }
 \description{
 Plot density for the posterior distribution of one or more capability metrics
@@ -23,4 +29,9 @@ display the supplied bounds and shade the density between them. The interval
 mass is determined by these bounds rather than \code{ci_level}.
 Region shading and cutoff lines apply only to capability indices. PPM
 panels do not use the index classifications.
+}
+\examples{
+fit <- pc(1:20, LSL = 0, target = 10, USL = 20, samples = 100, seed = 1)
+plot_density(fit, what = "Cpk", ci = "central")
+
 }

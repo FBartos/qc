@@ -113,6 +113,8 @@ test_that("optimization fit settings use qc max_cores for parallel fits", {
     control = NULL
   )
 
+  capped <- qc:::.optim_check_and_list_fit_settings(TRUE, 10L, TRUE, 8L, NULL, NULL)
+  expect_equal(capped$cores, 3L)
   expect_equal(parallel_cfg$cores, 3L)
   expect_equal(serial_cfg$cores, 1L)
 })
@@ -175,16 +177,11 @@ test_that("Stan prior parameter encoding matches the supported prior families", 
   }
 })
 
-test_that("E_abs_dev helpers fall back to sampling on errors and non-finite outputs", {
+test_that("Normal absolute deviation falls back to sampling on non-finite outputs", {
   normal_samples <- structure(
     list(mu = c(0, 1), sigma = c(1, 2)),
     class = "normal"
   )
-  t_samples <- structure(
-    list(mu = c(0, 1), scale = c(1, 1.5), nu = c(6, 8)),
-    class = "t"
-  )
-
   testthat::local_mocked_bindings(
     pnorm = function(...) {
       args <- list(...)
@@ -197,14 +194,25 @@ test_that("E_abs_dev helpers fall back to sampling on errors and non-finite outp
   )
   expect_length(normal_fallback, 2L)
   expect_true(all(is.finite(normal_fallback)))
+})
 
-  testthat::local_mocked_bindings(
-    hyperg_2F1 = function(...) stop("boom"),
-    .package = "gsl"
+test_that("Stan scale priors are restricted to positive values", {
+  encode <- function(p) qc:::.stan_distribution("sigma", p, sample_priors = TRUE)
+  normal <- encode(prior("normal", list(0, 1)))
+  expect_equal(normal$bounds_type_sigma, c(1, 0))
+  expect_equal(normal$bounds_sigma[1], 0)
+  expect_error(encode(prior("point", list(0))), "positive")
+  expect_error(encode(prior("point", list(-1))), "positive")
+  expect_error(encode(prior("normal", list(0, 1), list(lower = -2, upper = -1))), "positive support")
+})
+
+test_that("silent Stan fits report diagnostics and propagate sampling errors", {
+  local_mocked_bindings(sampling = function(...) {
+    warning("sampler diagnostic")
+    stop("sampler failed")
+  }, .package = "rstan")
+  expect_warning(
+    expect_error(bpc(1:5, 0, 3, 6, method = "mcmc", silent = TRUE), "sampler failed"),
+    "sampler diagnostic"
   )
-  expect_silent(
-    t_fallback <- qc:::samples_to_E_abs_dev.t(t_samples, target = 0)
-  )
-  expect_length(t_fallback, 2L)
-  expect_true(all(is.finite(t_fallback)))
 })

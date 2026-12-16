@@ -226,6 +226,16 @@ compute_metric_moments.PriorConjugate <- function(data, LSL, USL, prior,
 #' peak on a ridge at mu = target, so the z nodes are clustered there for
 #' each sigma node. PPM uses conditional Student-t integration for its second
 #' moment, with centered quadrature when the variance is very small.
+#'
+#' @param mu_n,k_n Posterior location and relative precision of the mean.
+#' @param alpha_n,beta_n Inverse-gamma shape and scale for the variance.
+#' @param LSL,USL Lower and upper specification limits.
+#' @param target Target process value.
+#' @param metric One of Cpm, Cpc or PPM.
+#' @param sigma_level Number of standard deviations used for capability indices.
+#' @param tail_prob Probability omitted from each tail of the chi-squared integral.
+#' @param z_limit Absolute integration limit for the standardized mean.
+#' @return A list with posterior mean and standard deviation.
 #' @keywords internal
 .conjugate_smooth_metric_moments <- function(mu_n, k_n, alpha_n, beta_n,
                                              LSL, USL, target, metric,

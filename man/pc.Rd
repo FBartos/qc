@@ -22,7 +22,7 @@ pc(
 )
 }
 \arguments{
-\item{x}{the data}
+\item{x}{Numeric observations. At least two nonmissing values are required.}
 
 \item{LSL}{lower specification limit}
 
@@ -50,8 +50,18 @@ pc(
 
 \item{...}{additional arguments}
 }
+\value{
+A \code{pc} list containing the fitted parameters in \code{fit$fit},
+capability estimates in \code{metrics} and their named numeric vector in
+\code{coefficients}. With bootstrapping enabled, \code{metrics_boot}
+contains the replicate estimates used by \code{summary()} for intervals.
+}
 \description{
 Process Capability
+}
+\details{
+The normal model uses the maximum likelihood standard deviation
+with divisor \eqn{n} for the original fit and each bootstrap replicate.
 }
 \examples{
 data("pistonrings", package = "qc")

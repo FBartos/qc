@@ -51,24 +51,22 @@ test_that("normal bpc defaults to integration with DCSI prior", {
   expect_equal(fit$prior_resolved$mu0, 5)
 })
 
-test_that("DCSI summary queries re-resolve prior from requested limits", {
-  state <- qc:::.as_qc_suff_stats_state(data = c(1, 2, 3))
-  object <- list(
-    method = "integration",
-    distribution = "normal",
-    prior = prior_DCSI(),
-    prior_resolved = qc:::.prior_DCSI(LSL = 0, USL = 10),
-    integration_result = list(cached_state = state)
-  )
+test_that("DCSI limit queries preserve the fitted posterior", {
+  fit <- bpc(c(-1, 0, 1), -3, 0, 3)
+  changed <- summary(fit, LSL = -30, target = 0, USL = 30)
+  expect_identical(changed$integration_result$prior, fit$prior_resolved)
+  expect_equal(changed$summary$mean[changed$summary$metric == "Cp"],
+               10 * coef(fit)[["Cp"]])
+})
 
-  resolved <- qc:::.bpc_query_prior(
-    object,
-    limits = list(LSL = 2, target = 10, USL = 18)
-  )
-
-  expect_s3_class(resolved, "PriorConjugate")
-  expect_equal(resolved$mu0, 10)
-  expect_equal(resolved$beta0, 6 * (16 / (6 * 1.25))^2 / 2)
+test_that("prior-only integration respects the seed", {
+  old <- qc.get_option("prior_mc_samples")
+  on.exit(qc.options(prior_mc_samples = old))
+  qc.options(prior_mc_samples = 1000L)
+  p <- prior_independent(mu = prior("normal", list(0, 1)), sigma = prior("gamma", list(3, 2)))
+  draw <- function(seed) coef(bpc(NULL, -3, 0, 3, prior = p, sample_priors = TRUE, seed = seed))
+  expect_identical(draw(123), draw(123))
+  expect_false(identical(draw(123), draw(456)))
 })
 
 test_that("unsupported named arguments are rejected at the public boundary", {
@@ -177,6 +175,8 @@ test_that("MCMC with DCSI matches the analytic Normal-Inverse-Gamma posterior", 
   )
   expect_s3_class(fit$prior, "PriorDCSI")
   check_moments(fit, post$mu_n, post$alpha_n, post$beta_n)
+  changed <- summary(fit, LSL = -2, target = 2, USL = 6)
+  expect_equal(changed$summary$mean[changed$summary$metric == "Cp"], 2 * coef(fit)[["Cp"]])
 
   prior_fit <- bpc(
     x, LSL = LSL, target = 2, USL = USL, method = "mcmc", sample_priors = TRUE,

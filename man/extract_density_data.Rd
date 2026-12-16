@@ -4,7 +4,11 @@
 \alias{extract_density_data}
 \title{Extract density data for capability metrics}
 \usage{
-extract_density_data(obj, what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"), ...)
+extract_density_data(
+  obj,
+  what = c("Cp", "Cpu", "Cpl", "Cpk", "Cpc", "Cpm"),
+  ...
+)
 }
 \arguments{
 \item{obj}{An object of class \code{bpc}, \code{bpc_summary}, \code{pc}, \code{pc_summary}, \code{capability_metrics}, or \code{qc_integration_result}}

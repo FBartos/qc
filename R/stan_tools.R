@@ -132,6 +132,16 @@ set_control             <- function(adapt_delta = 0.80, max_treedepth = 15){
     return(out)
   }
 
+  if (parameter == "sigma") {
+    if (is.prior.point(prior)) {
+      sigma <- prior$parameters$location
+      if (!is.finite(sigma) || sigma <= 0)
+        stop("A fixed sigma must be finite and positive.", call. = FALSE)
+    } else if (is.prior.simple(prior)) {
+      prior <- .positive_sigma_prior(prior)
+    }
+  }
+
   out[[paste0("prior_type_", parameter)]] <- switch(
     prior[["distribution"]],
     "point"           = 0,

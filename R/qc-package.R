@@ -16,7 +16,7 @@
 #' @importFrom utils head tail
 #'
 #' @references
-#' Stan Development Team (NA). RStan: the R interface to Stan. R package version 2.32.7. https://mc-stan.org
+#' Stan Development Team (2025). RStan: the R interface to Stan. R package version 2.32.7. https://mc-stan.org
 #'
 "_PACKAGE"
 

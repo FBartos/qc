@@ -161,6 +161,13 @@ test_that("ordinary PPM density and its plotted line preserve continuous mass", 
   line_layer <- which(vapply(plot$layers, function(layer) inherits(layer$geom, "GeomLine"), logical(1)))
   line <- ggplot2::ggplot_build(plot)$data[[line_layer]]
   expect_lte(area(line$x, line$y), continuous_mass + 1e-10)
+
+  grid <- fit$integration_result$results$PPM$grid
+  ci <- extract_capability_statistics(fit, "PPM", ci = "central")
+  width <- pmax(0, pmin(grid$x_right, ci$upper) - pmax(grid$x_left, ci$lower))
+  area_layer <- which(vapply(plot$layers, function(layer) inherits(layer$geom, "GeomArea"), logical(1)))
+  fill <- ggplot2::ggplot_build(plot)$data[[area_layer]]
+  expect_equal(area(fill$x, fill$y), sum(width * grid$density), tolerance = 1e-10)
 })
 
 test_that("PPM HPD extraction distinguishes exact and near-unit mass at zero", {

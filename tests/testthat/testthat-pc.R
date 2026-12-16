@@ -1,3 +1,21 @@
+test_that("normal fits use the maximum likelihood scale and require two observations", {
+  expect_error(pc(c(NA_real_, 5), 0, 5, 10), "two nonmissing")
+  fit <- pc(c(-1, 0, 1), -3, 0, 3, bootstrap = FALSE)
+  expect_equal(fit$fit$fit$sigma, sqrt(2 / 3))
+  expect_equal(coef(fit)[["Cp"]], sqrt(3 / 2))
+})
+
+test_that("Student-t absolute deviations are deterministic even for large degrees of freedom", {
+  samples <- list(mu = c(0, 3, -1), scale = c(1, 0.5, 2), nu = c(2, 6, 1000))
+  expected <- vapply(1:3, function(i) {
+    integrate(function(z) abs(samples$mu[i] + samples$scale[i] * z) * dt(z, samples$nu[i]),
+              -Inf, Inf, rel.tol = 1e-9)$value
+  }, numeric(1))
+  expect_equal(qc:::samples_to_E_abs_dev.t(samples, 0), expected, tolerance = 1e-7)
+  fit <- function() coef(pc(1:10, -10, -9, 11, distribution = "t", bootstrap = FALSE))
+  expect_identical(fit(), fit())
+})
+
 test_that("scaled t log density matches the shifted-scale parameterization", {
   x <- c(-1, 0, 1.5)
   df <- 7

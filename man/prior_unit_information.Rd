@@ -21,8 +21,8 @@ normal summary statistics.
 }
 \details{
 The Normal-Inverse-Gamma prior uses
-  \eqn{\mu \mid \sigma^2 \sim N(\bar{x}, \sigma^2 / n_0)} and
-  \eqn{\sigma^2 \sim \mathrm{InvGamma}(n_0 / 2, n_0 s^2 / 2)},
-  where \eqn{s^2} is the unbiased sample variance and the inverse-gamma
-  density is proportional to \eqn{v^{-\alpha-1}\exp(-\beta/v)}.
+\eqn{\mu \mid \sigma^2 \sim N(\bar{x}, \sigma^2 / n_0)} and
+\eqn{\sigma^2 \sim \mathrm{InvGamma}(n_0 / 2, n_0 s^2 / 2)},
+where \eqn{s^2} is the unbiased sample variance and the inverse-gamma
+density is proportional to \eqn{v^{-\alpha-1}\exp(-\beta/v)}.
 }

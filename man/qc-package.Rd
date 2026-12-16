@@ -10,10 +10,10 @@ Frequentist and Bayesian process-capability tools for quality
 control workflows.
 }
 \references{
-Stan Development Team (NA). RStan: the R interface to Stan. R package version 2.32.7. https://mc-stan.org
+Stan Development Team (2025). RStan: the R interface to Stan. R package version 2.32.7. https://mc-stan.org
 }
 \author{
-\strong{Maintainer}: Don van den Bergh \email{d.vandenbergh@uva.nl} (\href{https://orcid.org/0000-0002-9838-7308}{ORCID})
+\strong{Maintainer}: Don van den Bergh \email{D.vandenBergh@tilburguniversity.edu} (\href{https://orcid.org/0000-0002-9838-7308}{ORCID})
 
 Authors:
 \itemize{

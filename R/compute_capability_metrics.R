@@ -203,11 +203,7 @@ extract_predictive_samples.bpc <- function(fit, n_samples = 10000L, ...) {
   mu <- BayesTools::rng(prior$bayestools_priors$mu, n_samples)
   sigma_prior <- prior$bayestools_priors$sigma
   if (inherits(sigma_prior, "prior")) {
-    lower <- max(0, sigma_prior$truncation$lower)
-    if (sigma_prior$truncation$upper <= lower)
-      stop("The prior for sigma must have positive support.", call. = FALSE)
-    sigma_prior$truncation$lower <- lower
-    sig <- BayesTools::rng(sigma_prior, n_samples)
+    sig <- BayesTools::rng(.positive_sigma_prior(sigma_prior), n_samples)
     if (any(!is.finite(sig) | sig <= 0))
       stop("Could not draw finite positive values from the prior for sigma.", call. = FALSE)
   } else {
@@ -304,25 +300,13 @@ samples_to_E_abs_dev.normal     <- function(samples, target, ...) {
 #' @export
 samples_to_E_abs_dev.t          <- function(samples, target, ...) {
 
-  E_abs_dev <- try(with(
-    samples,
-    {
-      # Equation 2.7 of https://arxiv.org/abs/1912.01607v3
-      # note that in their notation (e.g., Equation 2.2) they specify \sigma / \nu * (t - \mu)^2
-      # hence inv_scale_sq.
-      inv_scale_sq <- 1 / (scale * scale)
-      z <- -(mu - target)^2 * inv_scale_sq / nu
-      gauss2F1 <- gsl::hyperg_2F1(-1 / 2, nu / 2 - 1 / 2, 1 / 2, z)
-      # gamma((1 + 1) / 2) == 1, so dropped
-      sqrt(nu / inv_scale_sq) * gamma(nu / 2 - 1 / 2) / (sqrt(pi) * gamma(nu / 2)) * gauss2F1
-    }
-  ), silent = TRUE)
-
-  if (.should_fallback_E_abs_dev(E_abs_dev)) {
-    return(samples_to_E_abs_dev.default(samples, target))
-  }
-
-  return(E_abs_dev)
+  distance <- abs(samples$mu - target)
+  nu <- samples$nu
+  z <- distance / samples$scale
+  # Integrate the two tails of the centered Student-t around the target.
+  tail_moment <- stats::dt(0, df = nu) * (nu / (nu - 1)) *
+    exp(-0.5 * (nu - 1) * log1p(z^2 / nu))
+  distance * (2 * stats::pt(z, df = nu) - 1) + 2 * samples$scale * tail_moment
 }
 
 samples_to_posterior_predictives        <- function(samples) {

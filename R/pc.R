@@ -1,6 +1,7 @@
 
 #' Process Capability
 #'
+#' @param x Numeric observations. At least two nonmissing values are required.
 #' @param bootstrap whether to run the bootstrap to compute CI
 #' @param samples number of bootstrap samples for calculating CI
 #' @param parallel whether to run the bootstrap in parallel
@@ -9,6 +10,13 @@
 #' @param silent whether to suppress output during fitting, defaults to TRUE
 #' @param ... additional arguments
 #' @inheritParams bpc
+#'
+#' @return A \code{pc} list containing the fitted parameters in \code{fit$fit},
+#'   capability estimates in \code{metrics} and their named numeric vector in
+#'   \code{coefficients}. With bootstrapping enabled, \code{metrics_boot}
+#'   contains the replicate estimates used by \code{summary()} for intervals.
+#' @details The normal model uses the maximum likelihood standard deviation
+#'   with divisor \eqn{n} for the original fit and each bootstrap replicate.
 #'
 #' @examples
 #' data("pistonrings", package = "qc")
@@ -63,6 +71,9 @@ pc <- function(
 
   # prepare data
   data <- .bpc_data(distribution = distribution, x = x)
+
+  if (data$N < 2L)
+    stop("At least two nonmissing observations are required for pc().", call. = FALSE)
 
   # collect control settings
   control <- .optim_check_and_list_fit_settings(
@@ -184,10 +195,8 @@ pc_fit_distribution        <- function(distribution, data, control) {
 }
 #' @export
 pc_fit_distribution.normal <- function(distribution, data, control) {
-  return(list(
-    mu    = mean(data[["x"]]),
-    sigma = stats::sd(data[["x"]])
-  ))
+  n <- length(data$x)
+  list(mu = mean(data$x), sigma = stats::sd(data$x) * sqrt((n - 1) / n))
 }
 
 lpdf_scaled_t <- function(x, df, mu, sigma) {
@@ -237,8 +246,8 @@ pc_fit_distribution.t      <- function(distribution, data, control) {
 
   if(!parallel){
     cores <- 1
-  }else if(is.null(cores)){
-    cores <- qc.get_option("max_cores")
+  }else{
+    cores <- min(cores %||% Inf, qc.get_option("max_cores"))
   }
 
   return(invisible(list(

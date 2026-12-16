@@ -32,7 +32,6 @@ Imports:
     cubature,
     tibble,
     vctrs,
-    gsl,
     HDInterval,
     ggplot2,
     ggtext
