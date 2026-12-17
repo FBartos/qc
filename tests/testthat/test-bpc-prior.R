@@ -401,7 +401,10 @@ test_that("prior-map validation is generic across registered prior parameters", 
   )
 
   improper_map <- proper_map
-  improper_map$nu <- prior("uniform", list(0, Inf))
+  # Newer BayesTools versions reject infinite bounds at construction.
+  improper_map$nu <- prior("uniform", list(0, 1))
+  improper_map$nu$parameters$b <- Inf
+  improper_map$nu$truncation$upper <- Inf
   expect_error(
     qc:::.validate_bpc_prior_configuration(
       method = "mcmc",
@@ -409,7 +412,7 @@ test_that("prior-map validation is generic across registered prior parameters", 
       prior_info = list(prior_map = improper_map, prior = prior_independent(), kind = "independent"),
       sample_priors = TRUE
     ),
-    regexp = "prior\\$nu"
+    regexp = "prior\\$nu.*unbounded uniform prior"
   )
 
   expect_error(
